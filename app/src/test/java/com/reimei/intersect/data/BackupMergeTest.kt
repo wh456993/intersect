@@ -101,4 +101,26 @@ class BackupMergeTest {
     mergeBackupMsgs(target, chat(Msg(friend, "在", memory = fromBackup)))
     assertEquals(local, target.msgs.single().memory)
   }
+
+  @Test
+  fun `补进来的消息带着思考过程`() {
+    // 思考过程只存在本机,丢了就只能重问一轮;合并时要跟着消息一起搬
+    val target = chat()
+    mergeBackupMsgs(target, chat(Msg(friend, "在", thinking = "先想想他为什么这么问")))
+    assertEquals("先想想他为什么这么问", target.msgs.single().thinking)
+  }
+
+  @Test
+  fun `本机已有那条消息时,备份里的思考过程会回填给它`() {
+    val target = chat(Msg(friend, "在"))
+    assertEquals(0, mergeBackupMsgs(target, chat(Msg(friend, "在", thinking = "想一下"))))
+    assertEquals("想一下", target.msgs.single().thinking)
+  }
+
+  @Test
+  fun `本机那条已经有思考过程时不覆盖`() {
+    val target = chat(Msg(friend, "在", thinking = "本机这一轮想的"))
+    mergeBackupMsgs(target, chat(Msg(friend, "在", thinking = "备份里那一轮想的")))
+    assertEquals("本机这一轮想的", target.msgs.single().thinking)
+  }
 }

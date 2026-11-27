@@ -36,8 +36,10 @@ data class ApiKeyEditTarget(val id: String?)
  * 「深度思考 / 联网搜索」这类开关在某家服务商上的写法。
  *
  * 各家的做法不一样,所以这里两种形态都支持:
- * - **加一个请求体参数**:如千问的 `enable_thinking` / `enable_search`;
- * - **只能靠换模型**:如 DeepSeek 的 `deepseek-v4-pro` 就是思考模式,没有开关参数。
+ * - **加一个请求体参数**(现在三家内置服务商全是这种):千问的 `enable_thinking` /
+ *   `enable_search`,DeepSeek / MiMo 的 `thinking.type`;
+ * - **只能靠换模型**([onModel] / [offModel]):给没提供开关、只能换型号的服务商留的后路
+ *   (DeepSeek 早期就只能这样,现在已有参数开关)。
  *
  * [key] 与 [onModel] 都为 null 时表示这家没内置这个开关:界面上按钮置灰,
  * 想试只能自己在请求体里手写。服务商文档变了只改 [ApiModels] 那张表,界面跟着走。
@@ -57,6 +59,50 @@ data class DevParamSpec(
   /** 有没有内置这个开关;没有的话界面上的按钮置灰,只能手改请求体。 */
   val supported: Boolean
     get() = key != null || onModel != null
+}
+
+/**
+ * 一次开关要落到请求体上的东西(纯数据):写哪个参数、写什么值、要不要换模型。
+ *
+ * 抽出来是为了让「开 / 关分别写什么」能被单元测试直接钉住(见 ThinkingParamsTest):
+ * 尤其是「关闭时显式写关、而不是什么都不写」—— 不写的话思考型号会按默认强制思考。
+ */
+data class TogglePatch(
+  /** 参数名;null 表示这家不靠参数开关。[key] 不为 null 而 [value] 为 null 表示关闭时把参数整条删掉。 */
+  val key: String? = null,
+  /** 写进去的值。 */
+  val value: Any? = null,
+  /** 要换成的模型名;null 表示模型不动。 */
+  val model: String? = null,
+)
+
+/** 这家服务商的开关在开 / 关时分别要写什么;没有内置开关时返回一份空补丁。 */
+fun DevParamSpec.patchFor(on: Boolean): TogglePatch {
+  if (!supported) return TogglePatch()
+  return TogglePatch(
+    key = key,
+    value = if (on) this.on else off,
+    model = if (on) onModel else offModel,
+  )
+}
+
+/**
+ * 把这家服务商的开关写法落到一个请求体上,返回**实际生效的模型名**。
+ *
+ * 与开发者控制台里那份落法([com.reimei.intersect.data.DevRequestConfig] 的私有实现)同一个规则:
+ * 有 [DevParamSpec.key] 就写参数,有 [DevParamSpec.onModel] / [DevParamSpec.offModel] 就换模型,
+ * 两样都有就都做;关闭时 [DevParamSpec.off] 为 null 表示把这个参数整条删掉。
+ *
+ * 主聊天([ChatService.payload])拿它带上「深度思考」;不支持的开关原样返回 [model],一个字都不动。
+ */
+fun DevParamSpec.applyTo(body: org.json.JSONObject, model: String, on: Boolean): String {
+  val patch = patchFor(on)
+  patch.model?.let { body.put("model", it) }
+  val paramKey = patch.key
+  if (paramKey != null) {
+    if (patch.value == null) body.remove(paramKey) else body.put(paramKey, patch.value)
+  }
+  return patch.model ?: model
 }
 
 /** 一家模型服务商:列表里按它分组,选中组内模型时顺手带出 [url]。 */
@@ -85,8 +131,9 @@ object ApiModels {
       url = "https://dashscope.aliyuncs.com/compatible-mode/v1",
       models = listOf("qwen-max", "qwen-plus", "qwen-turbo", "qwen3-max", "qwen3-coder-plus"),
       defaultBody = body("qwen-max"),
-      // 百炼的 OpenAI 兼容模式:思考模式与联网搜索都是请求体里的布尔开关
-      thinking = DevParamSpec("enable_thinking", true, false),
+      // 百炼的 OpenAI 兼容模式:思考是请求体里的布尔开关(默认不开),
+      // 所以「关」就是把这个参数删掉(off = null):不写才与千问一往的默认行为一致。
+      thinking = DevParamSpec(key = "enable_thinking", on = true),
       search = DevParamSpec("enable_search", true, false),
     ),
     ApiProvider(
@@ -94,8 +141,14 @@ object ApiModels {
       url = "https://api.deepseek.com/v1",
       models = listOf("deepseek-flash", "deepseek-v4-pro"),
       defaultBody = body("deepseek-flash"),
-      // 这家的思考模式靠换模型:deepseek-v4-pro 会先思考再回答,没有开关参数
-      thinking = DevParamSpec(onModel = "deepseek-v4-pro", offModel = "deepseek-flash"),
+      // 这家的思考开关是请求体里的 thinking.type = enabled / disabled,
+      // 两个模型都能开也能关 —— 以前「Flash 不能思考、Pro 强制思考」是模型分工,
+      // 现在官方接口给了开关(见 api-docs.deepseek.com),不再靠换模型。
+      thinking = DevParamSpec(
+        key = "thinking",
+        on = org.json.JSONObject().put("type", "enabled"),
+        off = org.json.JSONObject().put("type", "disabled"),
+      ),
       // 官方 OpenAI 兼容接口没有联网搜索参数:按钮置灰,要试只能手写请求体
       search = DevParamSpec(),
     ),

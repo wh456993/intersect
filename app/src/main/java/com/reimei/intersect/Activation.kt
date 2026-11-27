@@ -106,7 +106,7 @@ private fun ActivationFlow(
 
   // 开屏模式:还没进主界面,物理返回键直接退出应用。
   // 不拦的话由 Activity 默认处理,同样会 finish;这里显式拦下是为了与
-  // 「我 → 隐私政策」的只读模式区分开——那边返回只回上一级,绝不退出应用。
+  // 「设置 → 隐私政策」的只读模式区分开——那边返回只回上一级,绝不退出应用。
   val activity = context.findActivity()
   BackHandler { activity?.finishAffinity() }
   val pageOffset by animateFloatAsState(

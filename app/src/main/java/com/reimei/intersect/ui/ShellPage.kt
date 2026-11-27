@@ -29,10 +29,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reimei.intersect.R
 import com.reimei.intersect.MainViewModel
-import com.reimei.intersect.data.DawnAssistant
 import com.reimei.intersect.data.MeMenu
 import com.reimei.intersect.data.Module
-import com.reimei.intersect.data.RoleplayMode
+import com.reimei.intersect.data.inspect.Inspector
 import com.reimei.intersect.ui.theme.AppTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -207,7 +206,9 @@ fun HomeShell() {
 
         MeMenu.Settings -> SettingsPage(
           onBack = { viewModel.closeMeMenu() },
-          onOpenDeveloper = { viewModel.openDeveloper() }
+          onOpenDeveloper = { viewModel.openDeveloper() },
+          // 设置 → 实验性功能 → 记忆修复会整表替换记忆库:通知一次,聊天页 / 记忆库页跟着重读
+          onMemoryChanged = { viewModel.notifyMemoryChanged() }
         )
 
         // Token 统计:本地 SQLite 里的调用流水与心跳采样,按密钥组 / 模型 / 聊天窗口多维聚合
@@ -223,9 +224,6 @@ fun HomeShell() {
           onRestored = { viewModel.reloadFromStores(context) }
         )
 
-        // 隐私政策:与开屏页同一份正文的只读模式(顶栏 + 返回 + 撤销授权)
-        MeMenu.Privacy -> PrivacyPolicyPage(onBack = { viewModel.closeMeMenu() })
-
         // 支持开发者:作者名片 + GitHub / 邮箱 / 抖音三个外链
         MeMenu.Support -> SupportPage(onBack = { viewModel.closeMeMenu() })
 
@@ -237,12 +235,8 @@ fun HomeShell() {
     }
     // 开发者控制台页:盖在设置页之上
     SlideOverlay(payload = Unit.takeIf { viewModel.showDeveloper }) {
-      val intersectMode = viewModel.contacts.firstOrNull { it.id == DawnAssistant.ID }?.roleplayMode
-        ?: RoleplayMode.SELF_INSERT
       DeveloperPage(
         viewModel = viewModel,
-        intersectMode = intersectMode,
-        onSwitchIntersectMode = { mode -> viewModel.setIntersectMode(context, mode) },
         onBack = { viewModel.closeDeveloper() }
       )
     }
@@ -306,12 +300,34 @@ fun HomeShell() {
         baseTime = viewModel.baseTimeLabel(context, friend.id),
         onOpenIdentity = { viewModel.openCharacterIdentity() },
         onOpenMemory = { viewModel.openMemory(friend.id) },
+        onOpenSpaceManager = { viewModel.openSpaceManager(context, friend.id) },
         onOpenItemManager = { viewModel.openItemManager(context, friend.id) },
         onOpenWorldview = { viewModel.openWorldview() },
         onOpenBackground = { viewModel.openBackground() },
         onOpenTimeManager = { viewModel.openBaseTime() },
+        // 调试记录的入口与主聊天附件面板同一道门禁:调试模式总闸。
+        // 不满足就传 null,页面上连这一行都不渲染。
+        onOpenInspector = if (Inspector.visible()) {
+          { viewModel.openInspector(friend.id) }
+        } else {
+          null
+        },
         onBack = { viewModel.closeCharacterInfo() }
       )
+    }
+    // 调试记录页:盖在角色信息页 / 聊天页之上,数据只取当前这个 friend_id
+    val inspectorFriend = viewModel.inspectorFriendId?.let { id ->
+      viewModel.contacts.firstOrNull { it.id == id }
+        ?: viewModel.chats.firstOrNull { it.friend.id == id }?.friend
+    }
+    SlideOverlay(payload = inspectorFriend) { friend ->
+      key(friend.id) {
+        InspectorListPage(
+          friendId = friend.id,
+          friendName = friend.name,
+          onBack = { viewModel.closeInspector() },
+        )
+      }
     }
     // 角色身份页:接在角色信息页之后(而非嵌在它的 content 里)。
     // 嵌进去的话父页滑出会把子页一起带着走,两层同时退出时子页位移翻倍、飞得比父页还快。
@@ -379,7 +395,10 @@ fun HomeShell() {
         MemoryLibraryPage(
           friendId = friend.id,
           version = viewModel.memoryVersion,
-          onBack = { viewModel.closeMemory() }
+          allowRepairPreview = true,
+          onBack = { viewModel.closeMemory() },
+          // 修复 / 恢复备份都直接改 memory.db:通知一次,聊天页按版本号重读快照
+          onChanged = { viewModel.notifyMemoryChanged() },
         )
       }
     }
@@ -402,6 +421,34 @@ fun HomeShell() {
           onSave = { name, description ->
             viewModel.addItem(context, name, description)
             viewModel.closeAddItem()
+          }
+        )
+      }
+    }
+    // 空间管理器页:与物品管理器同层,接在角色信息页之后
+    SlideOverlay(payload = characterFriend?.takeIf { viewModel.spaceManagerFriendId != null }) { friend ->
+      key(friend.id) {
+        SpaceManagerPage(
+          spaces = viewModel.spaces,
+          currentName = viewModel.currentSpaceName,
+          onBack = { viewModel.closeSpaceManager() },
+          onAdd = { viewModel.openAddSpace() },
+          onSelect = { space -> viewModel.setCurrentSpace(context, space) },
+          onFollowers = { space, delta -> viewModel.changeSpaceFollowers(context, space, delta) },
+          onDelete = { space -> viewModel.deleteSpace(context, space) },
+        )
+      }
+    }
+    // 添加空间页:盖在空间管理器页之上
+    SlideOverlay(payload = characterFriend?.takeIf { viewModel.spaceManagerFriendId != null && viewModel.showAddSpace }) { friend ->
+      key(friend.id) {
+        AddSpacePage(
+          onBack = { viewModel.closeAddSpace() },
+          onSave = { name, description ->
+            // 存进去了才关页面:同名空间会被拒,页面停在原地并给提示
+            viewModel.addSpace(context, name, description).also { saved ->
+              if (saved) viewModel.closeAddSpace()
+            }
           }
         )
       }

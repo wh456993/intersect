@@ -14,14 +14,12 @@ package com.reimei.intersect.data.time
  *    断言变得无法验证。
  */
 object TimeRules {
-  val RULES_TEXT: String = """
-    [时间规则]
-    1. 时间由程序侧维护,你无权修改它,也无权播报精确时刻或日期。
-    2. 本轮不会向你提供当前时间。需要时间感时,沿用场景描写里已经出现过的说法,不要自己报点、报日期、「现在几点」。
-    3. 若收到系统注入的时间标签(如时段变更、临时时间事实、导演时间事件),只把它当作场景状态:不要复述标签本身,也不要把它当台词念出来。
-    4. 总结末尾的时间元信息是给系统看的状态标记,不是台词,不要在回复里提及或引用。
-    5. 不要声称自己暂停、重置、调整或跳转了时间。
-  """.trimIndent()
+  val RULES_TEXT: String = listOf(
+    "【时间规则】",
+    "1. 遵循外部提供的时间和场景信息,不得擅自修改或编造时间。",
+    "2. 时间由程序侧维护,你无权修改它,也无权播报精确时刻或日期。",
+    "3. 注入的时间标签只是场景状态:不要复述标签本身,也不要把它当台词念出来。",
+  ).joinToString("\n")
 }
 
 /** 一段注入内容:它的分段(决定白名单)与最终文本。 */
@@ -68,7 +66,8 @@ data class InjectionPlan(val roundType: RoundType, val blocks: List<InjectBlock>
  * 任何真实注入都不使用它。
  */
 object TimeInject {
-  const val RULES_HEADER = "[时间规则]"
+  /** 规则块的标题字面量(模板用的是全角括号)。 */
+  const val RULES_HEADER = "【时间规则】"
   const val FACT_HEADER = "[时间事实]"
   const val TEMP_HEADER = "[临时时间事实]"
   const val FUSE_HEADER = "[时段变更]"

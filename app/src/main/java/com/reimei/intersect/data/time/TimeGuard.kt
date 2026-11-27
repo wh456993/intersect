@@ -58,6 +58,18 @@ object OutputGuard {
 
   private val SENTENCE_SPLIT = Regex("(?<=[。!?!?\\n])")
 
+  /** 仅展示已经结束且不含不确定括号标签的句子;未完成部分留到最终后处理。 */
+  fun safeStreamPrefix(text: String): String {
+    val end = text.indexOfLast { it == '。' || it == '!' || it == '?' || it == '!' || it == '?' || it == '\n' }
+    if (end < 0) return ""
+    val complete = text.substring(0, end + 1)
+    // 标签可能跨句或跨 chunk,无法证明安全时从首个括号起全部隐藏。
+    val bracket = complete.indexOfFirst { it == '[' || it == '【' }
+    val safe = if (bracket < 0) complete else complete.substring(0, bracket)
+    val lastEnd = safe.indexOfLast { it == '。' || it == '!' || it == '?' || it == '!' || it == '?' || it == '\n' }
+    return if (lastEnd < 0) "" else sanitize(safe.substring(0, lastEnd + 1)).text
+  }
+
   /** 扫描:返回全部命中(不改文本)。 */
   fun scan(text: String): List<GuardHit> {
     if (text.isEmpty()) return emptyList()
@@ -70,6 +82,9 @@ object OutputGuard {
       }
       TAG_REGEX.findAll(sentence).forEach { match ->
         hits.add(GuardHit(GuardFinding.RESTATE_TAG, match.value, sentence))
+      }
+      TAG_TOKENS.filter { it in sentence }.forEach { token ->
+        hits.add(GuardHit(GuardFinding.RESTATE_TAG, token, sentence))
       }
     }
     return hits

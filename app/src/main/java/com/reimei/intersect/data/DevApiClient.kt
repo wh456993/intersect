@@ -1,5 +1,6 @@
 package com.reimei.intersect.data
 
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -30,6 +31,13 @@ sealed class DevApiResult {
     override val raw: String,
     /** 响应体里的 usage;服务商没回就是 null(消耗统计据此决定要不要记一条流水)。 */
     val usage: ApiUsage? = null,
+    /**
+     * 思考过程(响应里的 `reasoning_content`):与正文分开带回去,界面上折起来展示。
+     *
+     * 没有思考 / 没开思考的服务商返回空串。正文为空、只剩思考过程时 [text] 就是它自己,
+     * 这种情况调用方不该再把 [reasoning] 当第二份内容展示(见 [com.reimei.intersect.data.ChatService.reply])。
+     */
+    val reasoning: String = "",
   ) : DevApiResult()
 
   data class Fail(
@@ -65,13 +73,15 @@ object DevApiClient {
      * 地址根本不可达时,等 30 秒才知道「连不上」太慢,占掉的还是整次探测的总时限。
      */
     connectTimeoutMs: Int = CONNECT_TIMEOUT,
-    readTimeoutMs: Int = READ_TIMEOUT
+    readTimeoutMs: Int = READ_TIMEOUT,
+    followRedirects: Boolean = true
   ): DevApiResult =
     withContext(Dispatchers.IO) {
       var conn: HttpURLConnection? = null
       try {
         conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
           requestMethod = "POST"
+          instanceFollowRedirects = followRedirects
           connectTimeout = connectTimeoutMs
           readTimeout = readTimeoutMs
           doOutput = true
@@ -95,13 +105,13 @@ object DevApiClient {
         val usage = usageOf(obj)
         val message = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
         val content = message?.optString("content").orEmpty()
-        // 推理模型的正文可能只在 reasoning_content 里(未开启思维链展开时)
+        // 推理模型的思考过程单独给了字段:正文之外的内容,之前被当成正文的兜底用掉了
         val reasoning = message?.optString("reasoning_content").orEmpty()
         val text = content.ifBlank { reasoning }
         if (text.isBlank()) {
           DevApiResult.Fail("响应里没有正文:${raw.take(300)}", code, raw)
         } else {
-          DevApiResult.Ok(text, code, raw, usage)
+          DevApiResult.Ok(text, code, raw, usage, reasoning)
         }
       } catch (e: kotlinx.coroutines.CancellationException) {
         // 页面关掉时的取消要往上抛,不能当成「请求失败」吞掉
@@ -113,6 +123,75 @@ object DevApiClient {
         conn?.disconnect()
         onConnection(null)
       }
+    }
+
+  /** 读取 OpenAI 兼容 SSE;只有收到终止标记才提交完整回复。 */
+  @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+  suspend fun chatStream(apiKey: String, payload: String, endpoint: String, onDelta: suspend (String, String) -> Unit): DevApiResult =
+    withContext(Dispatchers.IO) {
+      var conn: HttpURLConnection? = null
+      var cancellationHandle: kotlinx.coroutines.DisposableHandle? = null
+      try {
+        conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+          requestMethod = "POST"
+          connectTimeout = CONNECT_TIMEOUT
+          readTimeout = READ_TIMEOUT
+          doOutput = true
+          setRequestProperty("Content-Type", "application/json; charset=utf-8")
+          setRequestProperty("Accept", "text/event-stream")
+          if (apiKey.isNotEmpty()) setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+        val connection = conn
+        cancellationHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
+          if (cause != null) connection.disconnect()
+        }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+          val raw = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+          return@withContext DevApiResult.Fail(errorMessage(raw, code), code, raw)
+        }
+        val text = StringBuilder()
+        val reasoning = StringBuilder()
+        var usage: ApiUsage? = null
+        var done = false
+        val data = mutableListOf<String>()
+        suspend fun dispatch() {
+          if (data.isEmpty()) return
+          val raw = data.joinToString("\n")
+          data.clear()
+          if (raw.trim() == "[DONE]") { done = true; return }
+          val obj = JSONObject(raw)
+          if (obj.has("error")) throw IllegalStateException(errorMessage(raw, code))
+          usage = usageOf(obj) ?: usage
+          val delta = obj.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+          val content = delta?.let { if (it.isNull("content")) "" else it.optString("content", "") }.orEmpty()
+          val thought = delta?.let { if (it.isNull("reasoning_content")) "" else it.optString("reasoning_content", "") }.orEmpty()
+          text.append(content); reasoning.append(thought)
+          if (content.isNotEmpty() || thought.isNotEmpty()) onDelta(content, thought)
+        }
+        conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+          while (true) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) { dispatch(); if (done) break }
+            else if (line.startsWith("data:")) data.add(line.substring(5).removePrefix(" "))
+          }
+          if (!done) dispatch()
+        }
+        val result = text.toString().ifBlank { reasoning.toString() }
+        when {
+          !done -> DevApiResult.Fail("流式响应意外中断", code, "")
+          result.isBlank() -> DevApiResult.Fail("响应里没有正文", code, "")
+          else -> DevApiResult.Ok(result, code, "", usage, reasoning.toString())
+        }
+      } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+      catch (e: Exception) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        DevApiResult.Fail(e.message ?: "流式请求失败", 0, "")
+      }
+      finally { cancellationHandle?.dispose(); conn?.disconnect() }
     }
 
   /**

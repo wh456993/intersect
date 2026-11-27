@@ -169,6 +169,16 @@ class MemoryRepository(private val dao: MemoryDao) {
     )
   }
 
+  /** 前置结算写回权威元信息,保留其他字段。 */
+  suspend fun applyTurnMeta(friendId: String, favorability: Int, buffs: Set<String>) {
+    val row = dao.rollingMeta(friendId) ?: return
+    val meta = RollingMetaCodec.toMetaInfo(row).copy(
+      favorability = favorability,
+      buffs = buffs.filter { it in MetaInfo.BUFF_VOCAB }.sorted(),
+    )
+    dao.upsertRollingMeta(RollingMetaCodec.toEntity(meta))
+  }
+
   // —— 读给请求体用 ——
 
   /** 状态快照的记忆部分:最新 1 条大总结 + 最近 3 条微总结(新的在前)。 */

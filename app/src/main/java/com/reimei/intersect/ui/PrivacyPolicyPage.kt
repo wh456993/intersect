@@ -26,7 +26,7 @@ import com.reimei.intersect.revokeAgreement
 import com.reimei.intersect.ui.theme.AppTheme
 
 /**
- * 只读模式的《开源协议及隐私政策》页面:「我 → 隐私政策」点进来的就是这一页。
+ * 只读模式的《开源协议及隐私政策》页面:「设置 → 隐私政策」点进来的就是这一页。
  *
  * 与开屏页(Activation.kt 的 AgreementPage)共用同一份正文 [AgreementDocument],
  * 区别只在页框:

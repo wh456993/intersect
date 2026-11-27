@@ -58,6 +58,7 @@ import com.reimei.intersect.data.ApiKey
 import com.reimei.intersect.data.ApiKeyStore
 import com.reimei.intersect.data.ApiModels
 import com.reimei.intersect.data.ApiProvider
+import com.reimei.intersect.data.BugReport
 import com.reimei.intersect.data.DevApiClient
 import com.reimei.intersect.data.DevApiResult
 import com.reimei.intersect.data.DevCharacter
@@ -80,6 +81,10 @@ import com.reimei.intersect.data.RoleplayMode
 import com.reimei.intersect.data.TimeManager
 import com.reimei.intersect.data.UsageLog
 import com.reimei.intersect.data.User
+import com.reimei.intersect.data.inspect.Inspector
+import com.reimei.intersect.data.world.Space
+import com.reimei.intersect.data.world.SpaceStore
+import com.reimei.intersect.data.world.WorldStore
 import com.reimei.intersect.percentOffsetX
 import com.reimei.intersect.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
@@ -121,11 +126,11 @@ private const val DEV_CONSOLE_ID = "dev-console"
  * - 「全部显示 / 收起全部」:每条气泡下方是否带它自己的编码(发送方 UID v 接收方 UID:秒级时间),
  *   和主聊天附件菜单里的那一项是同一套开关;
  * - 「请求体」:整段 JSON 就是一个代码框,直接改整段文本,底部有重置与保存;
- * - 「角色信息」:和主聊天的角色信息页同一套入口(角色身份 / 物品管理器 / 时间管理器...),
- *   只是这一份只属于控制台:角色设定不写进通讯录,物品目录也不挂到任何好友名下;
- *   空间管理器与主聊天一致,仍是「开发中」;记忆库是真的(即时记忆层的总结按同样的
+ * - 「角色信息」:和主聊天的角色信息页同一套入口(角色身份 / 空间管理器 / 物品管理器 / 时间管理器...),
+ *   只是这一份只属于控制台:角色设定不写进通讯录,空间拓扑与物品目录也不挂到任何好友名下;
+ *   记忆库也是真的(即时记忆层的总结按同样的
  *   规则注入控制台的报文,只是记忆挂在控制台自己的保留 id 上,不碰任何好友);
- * - 「模式」:切换 intersect 的扮演模式。
+ * - 「模式」:切换控制台角色自己的扮演模式(不挂通讯录里的角色卡,自己存一份)。
  *
  * 聊天记录会落盘([DevConsoleStore.loadMessages] / saveMessages):退出控制台再进来、
  * 甚至重启进程,记录都还在,不会每次清零。
@@ -141,8 +146,6 @@ fun DevConsole(
   modifier: Modifier = Modifier,
   viewModel: MainViewModel,
   onBack: () -> Unit,
-  intersectMode: RoleplayMode,
-  onSwitchIntersectMode: (RoleplayMode) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -151,6 +154,10 @@ fun DevConsole(
   var config by remember { mutableStateOf(DevConsoleStore.load(context)) }
   /** 控制台的角色设定:只在控制台里用,不写进通讯录。 */
   var character by remember { mutableStateOf(DevConsoleStore.loadCharacter(context)) }
+  /** 控制台角色自己的唯一 ID(第一次进控制台时发号):消息编码里代表「对方」。 */
+  val peerUid = remember { DevConsoleStore.characterUid(context) }
+  /** 控制台角色的扮演模式:与角色设定一样只属于控制台,不碰通讯录里的任何角色。 */
+  var mode by remember { mutableStateOf(DevConsoleStore.loadMode(context)) }
   // 聊天记录会落盘:退出控制台 / 重启进程后接着上次的记录继续,不再每次从零开始
   val messages = remember {
     mutableStateListOf<DevMsg>().apply { addAll(DevConsoleStore.loadMessages(context)) }
@@ -178,10 +185,18 @@ fun DevConsole(
   var showCharacterInfo by remember { mutableStateOf(false) }
   var showItems by remember { mutableStateOf(false) }
   var showAddItem by remember { mutableStateOf(false) }
+  /** 控制台的空间拓扑(自己那份,挂在 [DEV_CONSOLE_ID] 上,不进任何好友名下)。 */
+  val spaces = remember { mutableStateListOf<Space>() }
+  var showSpaces by remember { mutableStateOf(false) }
+  var showAddSpace by remember { mutableStateOf(false) }
+  /** 当前地点跟着世界状态走(与主聊天同一个写入口 [WorldStore])。 */
+  var currentSpace by remember { mutableStateOf("") }
   /** 记忆库:和主聊天同一页([MemoryLibraryPage]),只是记忆挂在控制台自己的保留 id 上。 */
   var showMemory by remember { mutableStateOf(false) }
   /** 记忆压测面板(TASK-04):三个上帝按钮(注入假数据 / 强制总结 / 状态看板)。 */
   var showStress by remember { mutableStateOf(false) }
+  /** Inspector 轻量工具(F2):批量导出当前角色的调试记录 / 注入一条假轮次。 */
+  var showInspectorTools by remember { mutableStateOf(false) }
   /** 输入框内容由控制台持有:取消本轮时要把原文放回输入框,不能随输入框内部状态一起丢。 */
   var draftText by remember { mutableStateOf("") }
   /** 底部附件面板是否展开(和主聊天同一套交互:点加号从屏幕底边长出来)。 */
@@ -218,7 +233,7 @@ fun DevConsole(
    * 这样记忆库里的总结、覆盖轮次与主聊天是同一把尺子。
    */
   fun consoleRounds(): List<List<Msg>> {
-    val devCharacter = User(DEV_CONSOLE_ID, "intersect", R.drawable.ui_avatar_helper)
+    val devCharacter = User(DEV_CONSOLE_ID, "控制台角色", R.drawable.ui_avatar_helper)
     return MemoryRounds.group(
       messages.filter { !it.error }.map { msg ->
         Msg(
@@ -270,12 +285,15 @@ fun DevConsole(
 
   LaunchedEffect(Unit) {
     items.addAll(ItemStore.load(context.applicationContext, DEV_CONSOLE_ID))
+    spaces.addAll(SpaceStore.load(context.applicationContext, DEV_CONSOLE_ID))
+    currentSpace = WorldStore.load(context.applicationContext, DEV_CONSOLE_ID, System.currentTimeMillis()).location
     log("dev console ready")
     log("chat restored: ${messages.size} 条")
     log("provider=${config.provider} model=${config.model()}")
     log("endpoint=${config.endpoint()}")
     log("character=${if (character.isBlank) "(未设置)" else character.systemPrompt()}")
     log("items=${items.size} 件")
+    log("spaces=${spaces.size} 个")
   }
 
   /** 物品目录的增删:每次都整体写盘,和主聊天([MainViewModel])那边的做法一致。 */
@@ -289,6 +307,38 @@ fun DevConsole(
     items.removeAll { it.id == item.id }
     ItemStore.save(context.applicationContext, DEV_CONSOLE_ID, items)
     log("item deleted: ${item.name}")
+  }
+
+  /** 空间拓扑的维护:与主聊天的空间管理器同一套语义(同名不重复、删除不动当前地点)。 */
+  fun addSpace(name: String, description: String): Boolean {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty() || spaces.any { it.name == trimmed }) return false
+    spaces.add(Space(SpaceStore.newId(), trimmed, description = description.trim()))
+    SpaceStore.save(context.applicationContext, DEV_CONSOLE_ID, spaces)
+    log("space added: $trimmed")
+    return true
+  }
+
+  fun deleteSpace(space: Space) {
+    if (!spaces.removeAll { it.id == space.id }) return
+    SpaceStore.save(context.applicationContext, DEV_CONSOLE_ID, spaces)
+    log("space deleted: ${space.name}")
+  }
+
+  fun changeFollowers(space: Space, delta: Int) {
+    val index = spaces.indexOfFirst { it.id == space.id }
+    if (index < 0) return
+    val next = (spaces[index].followers + delta).coerceAtLeast(0)
+    if (next == spaces[index].followers) return
+    spaces[index] = spaces[index].copy(followers = next)
+    SpaceStore.save(context.applicationContext, DEV_CONSOLE_ID, spaces)
+  }
+
+  fun setCurrentSpace(space: Space) {
+    currentSpace = space.name
+    val stored = WorldStore.load(context.applicationContext, DEV_CONSOLE_ID, System.currentTimeMillis())
+    WorldStore.save(context.applicationContext, DEV_CONSOLE_ID, stored.at(space.name))
+    log("location: ${space.name}")
   }
 
   /** 本次要用的 KEY 条目:先按接口地址匹配,再按模型名,最后退回第一条。 */
@@ -332,19 +382,24 @@ fun DevConsole(
    */
   fun stage(text: String) {
     if (sending) return
-    // intersect 切到 Self-insert 时,控制台发的每轮对话也由时间管理器注入本地时间
-    val injectTime = intersectMode == RoleplayMode.SELF_INSERT
+    // 控制台角色切到 Self-insert 时,控制台发的每轮对话也由时间管理器注入本地时间
+    val injectTime = mode == RoleplayMode.SELF_INSERT
     if (resolveKey().isBlank()) {
       log("error: 没有可用的 API KEY")
       append(
         DevMsg.intersect(
           "没有可用的 API KEY。请到「我 → API KEY 管理」里添加一条与 ${config.provider} 地址匹配的配置。",
-          error = true
+          error = true,
+          peerUid = peerUid,
         )
       )
       return
     }
-    val message = DevMsg.me(text, time = if (injectTime) TimeManager.nowDateTime() else null)
+    val message = DevMsg.me(
+      text,
+      time = if (injectTime) TimeManager.nowDateTime() else null,
+      peerUid = peerUid,
+    )
     // 记忆库:和控制台自己的记忆状态同口径 —— 已总结的轮次不再注入原文
     val memory = MemoryStore.load(context.applicationContext, DEV_CONSOLE_ID)
     val payload = config.payload(messages.toList() + message, character, items, memory)
@@ -364,7 +419,13 @@ fun DevConsole(
     val model = runCatching { JSONObject(payload).optString("model") }.getOrDefault("")
       .ifBlank { config.model() }
     val apiKey = resolveKey()
-    append(DevMsg.me(text, time = if (injectTime) TimeManager.nowDateTime() else null))
+    append(
+      DevMsg.me(
+        text,
+        time = if (injectTime) TimeManager.nowDateTime() else null,
+        peerUid = peerUid,
+      )
+    )
     log("--> POST $endpoint")
     log("--> key ${maskKey(apiKey)} model=$model msgs=${messages.size}")
     log("--> body ${payload.replace("\n", " ")}")
@@ -374,6 +435,10 @@ fun DevConsole(
       val result = DevApiClient.chat(apiKey, payload, endpoint)
       sending = false
       val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+      // 思考链单独提出来:这一轮模型想的什么,调试时要能看见,而不是混在原始响应那一整段 JSON 里
+      val thinking = (result as? DevApiResult.Ok)?.reasoning
+        ?.takeIf { it.isNotBlank() && it != result.text }
+        .orEmpty()
       exchanges.add(
         DevExchange(
           index = exchanges.size + 1,
@@ -383,13 +448,24 @@ fun DevConsole(
           status = result.statusCode,
           request = payload,
           response = result.raw.ifBlank { "(没有响应体)" },
+          thinking = thinking,
         )
       )
       when (result) {
         is DevApiResult.Ok -> {
           log("<-- ${result.statusCode} ok, ${result.text.length} chars")
+          // 思考链有没有真的回来,日志里留一行:开了思考却拿到 0 字,说明服务端根本没给
+          log(
+            if (thinking.isNotEmpty()) "thinking: ${thinking.length} chars"
+            else "thinking: (无思考内容)"
+          )
           append(
-            DevMsg.intersect(result.text, time = if (injectTime) TimeManager.nowDateTime() else null)
+            DevMsg.intersect(
+              result.text,
+              time = if (injectTime) TimeManager.nowDateTime() else null,
+              peerUid = peerUid,
+              thinking = thinking.ifEmpty { null },
+            )
           )
           // 即时记忆层:轮数按控制台自己的对话校正,攒够 20 轮就总结一次(与主聊天同一套规则)
           val rounds = consoleRounds()
@@ -432,7 +508,7 @@ fun DevConsole(
 
         is DevApiResult.Fail -> {
           log("<-- ${result.statusCode} fail: ${result.message}")
-          append(DevMsg.intersect(result.message, error = true))
+          append(DevMsg.intersect(result.message, error = true, peerUid = peerUid))
         }
       }
     }
@@ -546,6 +622,11 @@ fun DevConsole(
               AttachEntry("压测面板", R.drawable.ui_dev_stress) {
                 attachOpen = false
                 showStress = true
+              },
+              // Inspector 轻量工具(F2):批量导出 / 注入假轮次,动的是主聊天当前角色
+              AttachEntry("Inspector", R.drawable.ui_dev_request) {
+                attachOpen = false
+                showInspectorTools = true
               },
               AttachEntry("模式", R.drawable.ui_dev_mode) {
                 attachOpen = false
@@ -727,9 +808,10 @@ fun DevConsole(
         Modifier.percentOffsetX(characterInfoOffset),
         character = character,
         itemCount = items.size,
-        selfInsert = intersectMode == RoleplayMode.SELF_INSERT,
+        selfInsert = mode == RoleplayMode.SELF_INSERT,
         onOpenIdentity = { showCharacter = true },
         onOpenMemory = { showMemory = true },
+        onOpenSpaceManager = { showSpaces = true },
         onOpenItems = { showItems = true },
         onBack = { showCharacterInfo = false }
       )
@@ -796,6 +878,43 @@ fun DevConsole(
       )
     }
 
+    val spacesOffset by animateFloatAsState(
+      targetValue = if (showSpaces) 0f else 1f,
+      animationSpec = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+      )
+    )
+    if (showSpaces) {
+      SpaceManagerPage(
+        Modifier.percentOffsetX(spacesOffset),
+        spaces = spaces,
+        currentName = currentSpace,
+        onBack = { showSpaces = false },
+        onAdd = { showAddSpace = true },
+        onSelect = { space -> setCurrentSpace(space) },
+        onFollowers = { space, delta -> changeFollowers(space, delta) },
+        onDelete = { space -> deleteSpace(space) }
+      )
+    }
+
+    val addSpaceOffset by animateFloatAsState(
+      targetValue = if (showAddSpace) 0f else 1f,
+      animationSpec = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+      )
+    )
+    if (showAddSpace) {
+      AddSpacePage(
+        Modifier.percentOffsetX(addSpaceOffset),
+        onBack = { showAddSpace = false },
+        onSave = { name, description ->
+          addSpace(name, description).also { if (it) showAddSpace = false }
+        }
+      )
+    }
+
     // 记忆压测面板:三个上帝按钮。这里动的是**主聊天**的真实会话与 memory.db
     // (而不是控制台自己的 DEV_CONSOLE_ID)—— 压测要测的就是用户真正跑的那条链路。
     val stressOffset by animateFloatAsState(
@@ -810,6 +929,25 @@ fun DevConsole(
         Modifier.percentOffsetX(stressOffset),
         viewModel = viewModel,
         onBack = { showStress = false }
+      )
+    }
+
+    // Inspector 轻量工具(F2):只做两个按钮 —— 批量导出当前角色 / 注入一条假轮次。
+    // 操作对象是主聊天当前这个角色(压测面板同一套取法),不是控制台自己的保留 id:
+    // 控制台不发主聊天请求,Inspector 里也就没有它的记录可导。
+    val inspectorOffset by animateFloatAsState(
+      targetValue = if (showInspectorTools) 0f else 1f,
+      animationSpec = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+      )
+    )
+    if (showInspectorTools) {
+      DevInspectorToolsPage(
+        Modifier.percentOffsetX(inspectorOffset),
+        target = viewModel.currentChat?.friend ?: viewModel.chats.lastOrNull()?.friend,
+        onLog = { line -> log(line) },
+        onBack = { showInspectorTools = false },
       )
     }
 
@@ -834,7 +972,7 @@ fun DevConsole(
       )
     }
 
-    // intersect 的扮演模式切换:手动在两种模式间切,选完即生效并写盘
+    // 控制台角色的扮演模式切换:手动在两种模式间切,选完即生效并写盘
     val modeOffset by animateFloatAsState(
       targetValue = if (showMode) 0f else 1f,
       animationSpec = spring(
@@ -844,21 +982,23 @@ fun DevConsole(
     )
     if (showMode) {
       ChoicePage(
-        title = "intersect 模式",
+        title = "控制台角色模式",
         options = listOf(
           ChoiceOption(
             title = "角色代入",
-            selected = intersectMode == RoleplayMode.AVATAR_BASED,
+            selected = mode == RoleplayMode.AVATAR_BASED,
             onClick = {
-              onSwitchIntersectMode(RoleplayMode.AVATAR_BASED)
+              mode = RoleplayMode.AVATAR_BASED
+              DevConsoleStore.saveMode(context, mode)
               showMode = false
             }
           ),
           ChoiceOption(
             title = "本体代入",
-            selected = intersectMode == RoleplayMode.SELF_INSERT,
+            selected = mode == RoleplayMode.SELF_INSERT,
             onClick = {
-              onSwitchIntersectMode(RoleplayMode.SELF_INSERT)
+              mode = RoleplayMode.SELF_INSERT
+              DevConsoleStore.saveMode(context, mode)
               showMode = false
             }
           ),
@@ -1056,12 +1196,13 @@ private fun StagedRequestEditor(
 /**
  * 开发者控制台的「角色信息」页:与控制台自己那份角色设定对应的入口。
  *
- * 排版与条目组件和主聊天的 [CharacterInfoPage] 是同一套,但**入口清单以主聊天为准**:
- * 控制台的 [DevCharacter] 没有扮演模式,也没有世界观 / 背景,所以这两项在这里不出现,
- * 空间管理器与主聊天一致,仍是「开发中」;记忆库是真的:
+ * 排版与条目组件和主聊天的 [CharacterInfoPage] 是同一套,但**入口清单随扮演模式走**:
+ * 控制台的 [DevCharacter] 没有世界观 / 背景,所以这两项在这里不出现;
+ * 空间管理器与物品管理器都是真的(存的是控制台自己那份,挂在 [DEV_CONSOLE_ID] 上),但它们是
+ * **世界侧**入口 —— 控制台角色切到本体代入时这两行不出现,与主聊天那边一致;记忆库也是真的:
  * 它打开的是同一页 [MemoryLibraryPage],只是记忆挂在控制台自己的保留 id 上。
  *
- * [selfInsert] 为 true 时(全局 intersect 模式是 Self-insert)时间管理器显示实时时间,
+ * [selfInsert] 为 true 时(控制台角色是 Self-insert 模式)时间管理器显示实时时间,
  * 和主聊天里 Self-insert 角色的那一行一致。
  */
 @Composable
@@ -1072,6 +1213,7 @@ private fun DevCharacterInfoPage(
   selfInsert: Boolean,
   onOpenIdentity: () -> Unit,
   onOpenMemory: () -> Unit,
+  onOpenSpaceManager: () -> Unit,
   onOpenItems: () -> Unit,
   onBack: () -> Unit,
 ) {
@@ -1135,15 +1277,24 @@ private fun DevCharacterInfoPage(
           detail = "即时记忆 / 引导线索 / 长期记忆",
           onClick = onOpenMemory
         )
-        CharacterDivider()
-        ComingSoonRow("空间管理器")
-        CharacterDivider()
-        CharacterEntryRow(
-          title = "物品管理器",
-          detail = if (itemCount == 0) "登记物品,对话提到名称时自动补充简介"
-          else "已登记 $itemCount 件 · 对话提到名称时自动补充简介",
-          onClick = onOpenItems
-        )
+        // 空间管理器 / 物品管理器是**世界侧**的入口:本体代入没有可管理的世界
+        // (时间就是系统时间,没有物品与空间),所以这两行在那一刻不出现 ——
+        // 与主聊天角色信息页的入口清单保持同一个口径(见 RoleplayMode.SELF_INSERT.modules)。
+        if (!selfInsert) {
+          CharacterDivider()
+          CharacterEntryRow(
+            title = "空间管理器",
+            detail = "地点清单 · 设为当前地点 · 随行人数",
+            onClick = onOpenSpaceManager
+          )
+          CharacterDivider()
+          CharacterEntryRow(
+            title = "物品管理器",
+            detail = if (itemCount == 0) "登记物品,对话提到名称时自动补充简介"
+            else "已登记 $itemCount 件 · 对话提到名称时自动补充简介",
+            onClick = onOpenItems
+          )
+        }
         CharacterDivider()
         if (selfInsert) {
           TimeManagerRow(now)
@@ -1221,7 +1372,8 @@ private fun TopAction(text: String, onClick: () -> Unit) {
  * 三个都是「点一下就换状态」的按钮,改完立刻写进请求体并落盘:
  * - **模型**:打开几选一页,列出当前这家接口自己的模型(同一个 API 的不同模型,不用重填 URL 与 KEY);
  * - **深度思考 / 联网搜索**:直接开 / 关。写法按服务商走(见 [DevParamSpec]):千问是请求体里的
- *   `enable_thinking` / `enable_search`,DeepSeek 的思考靠换模型,没内置参数的那家按钮置灰。
+ *   `enable_thinking` / `enable_search`,DeepSeek / MiMo 的 `thinking.type`,
+ *   没内置参数的那家按钮置灰(靠换模型的旧写法 [DevParamSpec.onModel] 还留着,但三家都不用了)。
  *
  * 放在顶栏下而不是塞进附件菜单,是因为这两项要能一眼看出「现在开着还是关着」;
  * 三个按钮排在一行,窄屏放不下时整条可以横向滑。
@@ -1480,6 +1632,12 @@ private fun DevBubble(
           .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start
       ) {
+        // 思考链:控制台是调试窗口,不看设置里那个开关 —— 收到的思考过程一律放在正文上方,
+        // 默认收起、点标题展开(与主聊天同一块 [ThinkingBlock])。
+        val thinking = msg.thinking?.takeIf { it.isNotBlank() }
+        if (!mine && thinking != null) {
+          ThinkingBlock(thinking)
+        }
         Text(
           msg.text,
           fontSize = 15.sp,
@@ -1664,10 +1822,10 @@ private val TerminalDim = Color(0xFF6E8672)
 private val TerminalRed = Color(0xFFF08A8A)
 
 /**
- * 「报文」页:每一轮一行抬头 + 请求体代码框 + 响应代码框。
+ * 「报文」页:每一轮一行抬头 + 请求体代码框 + 响应代码框(有思考链时多一个思考链框)。
  *
  * 全是只读的完整原文(能解析成 JSON 的就按 2 空格缩进展开),没有可以逐项编辑的地方;
- * 右上一键复制本轮,方便贴到别处。
+ * 每个框右上一个复制按钮只复制那一块(输入 / 输出分开拷),右上角那个复制拷整轮。
  */
 @Composable
 private fun ExchangePage(
@@ -1717,6 +1875,10 @@ private fun ExchangePage(
                   appendLine("HTTP ${exchange.status}")
                   appendLine("--- request ---")
                   appendLine(pretty(exchange.request))
+                  if (exchange.thinking.isNotBlank()) {
+                    appendLine("--- thinking ---")
+                    appendLine(exchange.thinking)
+                  }
                   appendLine("--- response ---")
                   append(pretty(exchange.response))
                 }
@@ -1781,6 +1943,11 @@ private fun ExchangeCard(exchange: DevExchange, onCopy: () -> Unit) {
     val respText = remember(exchange) { pretty(exchange.response) }
     CodeBox(title = "请求体", code = reqText)
     Spacer(Modifier.height(8.dp))
+    // 思考链单独一框:从响应 JSON 里提出来,不用在一整段原文里找
+    if (exchange.thinking.isNotBlank()) {
+      CodeBox(title = "思考链", code = exchange.thinking)
+      Spacer(Modifier.height(8.dp))
+    }
     CodeBox(title = "响应", code = respText)
   }
 }
@@ -1789,9 +1956,11 @@ private fun ExchangeCard(exchange: DevExchange, onCopy: () -> Unit) {
  * 只读代码框:深色底 + 等宽字体,里面是完整原文,横向可以拖,纵向限高。
  *
  * 用可横向滚动的 Text 而不是 TextField:这类内容只给看与复制,不给改。
+ * 标题右边的「复制」只拷这一框的内容 —— 想只要输入或只要输出时不用再从整段里剔。
  */
 @Composable
 private fun CodeBox(title: String, code: String) {
+  val clipboard = LocalClipboardManager.current
   Column(
     Modifier
       .fillMaxWidth()
@@ -1799,12 +1968,25 @@ private fun CodeBox(title: String, code: String) {
       .background(TerminalBackground)
       .padding(8.dp)
   ) {
-    Text(
-      title,
-      fontFamily = FontFamily.Monospace,
-      fontSize = 10.sp,
-      color = TerminalDim
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        title,
+        Modifier.weight(1f),
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.sp,
+        color = TerminalDim
+      )
+      Text(
+        "复制",
+        Modifier
+          .clip(RoundedCornerShape(4.dp))
+          .clickable { clipboard.setText(AnnotatedString(code)) }
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.sp,
+        color = TerminalGreen
+      )
+    }
     Spacer(Modifier.height(4.dp))
     Box(
       Modifier
@@ -2134,4 +2316,129 @@ private fun specHint(spec: DevParamSpec): String = when {
   spec.key != null -> t("写进请求体:{0}", spec.key)
   spec.onModel != null -> t("打开时模型切到 {0}", ModelNames.display(spec.onModel))
   else -> t("该服务商未内置这个参数,可以在请求体里手写")
+}
+
+/**
+ * Inspector 轻量工具页(F2):两个按钮,不多做。
+ *
+ * 1. **批量导出当前角色**:把这个 friend_id 的三张表导出成 JSONL,写到
+ *    [BugReport.resolveDir](外部目录优先,文件管理器能直接拿到);
+ * 2. **注入假轮次**:往当前角色的 Inspector 里塞一条 `source=manual_inject` 的记录,
+ *    用来验证列表 / 详情 / 导出在这些数据上是否正常。
+ *
+ * 两个动作都只动 Inspector,不写聊天记录、不影响普通用户的功能入口。
+ */
+@Composable
+private fun DevInspectorToolsPage(
+  modifier: Modifier = Modifier,
+  target: User?,
+  onLog: (String) -> Unit,
+  onBack: () -> Unit,
+) {
+  BackHandler { onBack() }
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var notice by remember { mutableStateOf<String?>(null) }
+  var busy by remember { mutableStateOf(false) }
+
+  Column(
+    modifier
+      .fillMaxSize()
+      .blockTouchesThrough()
+      .background(AppTheme.colors.background)
+  ) {
+    TitleBar(title = "Inspector 工具", onBack = onBack)
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .weight(1f)
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 12.dp, vertical = 12.dp)
+    ) {
+      Text(
+        if (target == null) "当前没有可操作的角色:先去主聊天打开一个会话。" else "当前角色:${target.name}",
+        fontSize = 14.sp,
+        color = AppTheme.colors.textPrimary,
+      )
+      Spacer(Modifier.height(4.dp))
+      Text(
+        "调试模式:${if (com.reimei.intersect.data.DevMode.enabled) "开" else "关(去 设置 → 开发者 打开)"}" +
+          " · 注入的数据在列表里标「注入」,导出里 source=manual_inject",
+        fontSize = 12.sp,
+        color = AppTheme.colors.textSecondary,
+      )
+      Spacer(Modifier.height(12.dp))
+
+      DevToolButton("批量导出当前角色(JSONL)", enabled = target != null && !busy) {
+        val friend = target ?: return@DevToolButton
+        val repo = Inspector.repository() ?: return@DevToolButton
+        busy = true
+        scope.launch {
+          val text = withContext(Dispatchers.IO) {
+            runCatching {
+              val jsonl = repo.exportFriend(friend.id)
+              val file = java.io.File(BugReport.resolveDir(context), "inspect_${friend.id}.jsonl")
+              file.parentFile?.mkdirs()
+              file.writeText(jsonl, Charsets.UTF_8)
+              "已导出 ${jsonl.lines().size} 行:${file.absolutePath}"
+            }.getOrElse { "导出失败:${it.message ?: "未知原因"}" }
+          }
+          busy = false
+          notice = text
+          onLog("inspector export: $text")
+        }
+      }
+      Spacer(Modifier.height(8.dp))
+      DevToolButton("注入一条假轮次(仅测试)", enabled = target != null && !busy) {
+        val friend = target ?: return@DevToolButton
+        val repo = Inspector.repository() ?: return@DevToolButton
+        busy = true
+        scope.launch {
+          val text = withContext(Dispatchers.IO) {
+            runCatching {
+              val counts = repo.counts(friend.id)
+              val record = repo.injectRound(
+                friendId = friend.id,
+                roundIndex = counts.requests + 1,
+                note = "压测注入的假轮次",
+              )
+              "已注入 ${record.requestId} · source=${record.source}"
+            }.getOrElse { "注入失败:${it.message ?: "未知原因"}" }
+          }
+          busy = false
+          notice = text
+          onLog("inspector inject: $text")
+        }
+      }
+
+      val n = notice
+      if (n != null) {
+        Spacer(Modifier.height(12.dp))
+        Text(n, fontSize = 12.sp, color = AppTheme.colors.textSecondary)
+      }
+      Spacer(Modifier.height(16.dp))
+      Text(
+        "导出的文件与「调试记录」页里导出的格式一致(每行带 type 字段);" +
+          "这些动作不改聊天记录,也不给普通用户新增任何入口。",
+        fontSize = 12.sp,
+        color = AppTheme.colors.textSecondary,
+      )
+    }
+  }
+}
+
+/** 工具页上的一个大按钮:禁用时变灰,点击不触发。 */
+@Composable
+private fun DevToolButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+  Text(
+    text,
+    Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(10.dp))
+      .background(AppTheme.colors.textFieldBackground)
+      .clickable(enabled = enabled, onClick = onClick)
+      .padding(horizontal = 14.dp, vertical = 12.dp),
+    fontSize = 14.sp,
+    color = if (enabled) AppTheme.colors.textPrimary else AppTheme.colors.textSecondary,
+  )
 }

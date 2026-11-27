@@ -3,6 +3,99 @@
 > 接手方式:先读 `handoff/README.md` 了解现场与硬性约定,再按 P0 → P1 → P2 推进。
 > 每完成一项就跑一次 `sh gradlew :app:compileDebugKotlin --offline`,别攒到最后。
 
+## 模块一~四(时间权威 / 世界状态 / 导演控制台 / 阻塞总结)
+
+**代码全部落地并已接线,`assembleDebug` 通过,单测 0 失败。** 与既有 `data/time` 是**并存**关系:
+新模块复用它的时段表(PeriodNouns/Period)与历法换算(SceneCalendar),但虚拟时钟是新的。
+
+| 模块 | 内容 | 文件 |
+|---|---|---|
+| 1.1 | `TimeState`(毫秒时刻 / 暂停 / 最后交互 / 纪年 / 气象 / 时段词表)+ 毫秒换算 | `data/clock/TimeState.kt` |
+| 1.1 | `TimeFormatter` 四形态(UI 显式 / UI 隐式 / 注入模型 / 系统底层) | `data/clock/TimeFormatter.kt` |
+| 1.2 | `ClockAuthority`:物理时钟源 + 暂停/恢复(**剔除后台流逝差**)+ 覆写/推进 | `data/clock/ClockAuthority.kt` |
+| 1.3 | `RollbackEvaluator`(diff >= 5 分钟出事件)+ `TimeRollbackEvent` | `data/clock/RollbackEvaluator.kt` |
+| 1.4 | `RefreshGate`(0.1h = 6 分钟节流)+ `WorldTick`(hp/hunger/标签重算) | `data/clock/RefreshGate.kt`、`data/world/WorldState.kt` |
+| 2.1 | `WorldState`(location/hp/hunger/statusTags/timeState)+ `Space`;`Item` 加 `status` | `data/world/WorldState.kt`、`data/Item.kt` |
+| 2.2 | `ItemManager`(登记 / 改状态 / 按上下文查)、`SpaceManager`(改地点 / 随行人数 / 拓扑) | `data/world/ItemManager.kt`、`SpaceManager.kt` |
+| 2.3 | `SemanticMapper`(数值→词)、`ContextInjector`(**注入文本不含任何十进制数字**) | `data/world/SemanticMapper.kt`、`ContextInjector.kt` |
+| 2.4 | `PreModelEngine`(Temperature 0.2、JSON 解析、失败降级不崩、`apply` 装配) | `data/world/PreModelEngine.kt` |
+| 2.x | 世界状态持久化(SharedPreferences + org.json,按角色一份) | `data/world/WorldStore.kt` |
+| 3.1 | `DirectorConsole.parse`(尖括号五种语法,非法一律 null) | `data/console/DirectorConsole.kt` |
+| 3.2 | `MainViewModel.runConsoleCommand`:就地执行 + 插一条 `Msg(system = true)` + 状态行回显 | `MainViewModel.kt` |
+| 3.3 | `DirectorHelpData`(指令对照表数据)+ `DirectorHelpSheet`(点一行填示例进输入框);入口在附件面板的「指令帮助」,原「导演模式」位 | `data/console/DirectorHelpData.kt`、`ui/DirectorHelpSheet.kt` |
+| 4.1 | `MemoryPipeline.executeBlockingSummary`(Mutex 单飞 + 快照比对 + Result)、`...Outcome` 版 | `data/memory/MemoryPipeline.kt` |
+| 4.2 | `SummaryState`(Idle/Loading/Error)、`send()` 前置拦截(轮数 + 1 判到期)、`SummarySkipStore` | `data/memory/BlockingSummary.kt`、`MainViewModel.kt` |
+| 4.3 | `ConversationPage`:Loading 文案 + 输入栏 `enabled=false` + 失败弹窗(重试/强制跳过)| `ui/ConversationPage.kt` |
+
+接线点(改这些地方要看全):
+
+- `ChatService.payload/messages/snapshotBlock/reply` 多了 `world: String? = null`:世界状态块合进
+  第 2 条 user 快照,不额外多一条消息;另有 `askOnce()` 供前置模型引擎发一次性请求。
+- `MainViewModel.send()` 拆成「拦截层(`send`)+ 主体(`deliver`)」:顺序是
+  导演指令(尖括号)→ `/time` → 阻塞总结 → 正常发送。
+- 轮次口径统一用 `summaryRounds(chat)`(**过滤 `Msg.system`**):导演通知与开场背景都不算一轮,
+  否则 20 轮的节奏会被这些提示推着提前。注意老库里已有的 `to_round` 是按旧口径(含 system)写的,
+  过滤之后可能比新轮数大 → 表现是「延后一段再总结」,不是错乱。
+- 时钟生命周期绑在 `ConversationPage` 的 `LifecycleEventObserver`(ON_STOP → pause / ON_START → resume)。
+  **`ensureWorld` 接管落盘状态后会立刻 resume**:落盘的暂停态只用于记录,否则冷启动后时钟整场冻结。
+- 附件面板的页由 `ConversationPage` 里的一个 `SheetPage` 枚举决定(`Root/Help/Scene/Memory`),
+  不再是几个互斥布尔。场景表单(时间/地点/天气)的入口从面板挪到了标题栏左上角那行好感度
+  (小条已删,见下面「本体代入与世界侧解耦」;只有角色代入那一行可点)。
+
+## 本体代入与世界侧解耦(本轮)
+
+需求口径:本体代入就是「用户本人活在真实时间里」——**时间直接是系统时间(手机时间由网络授时同步)**,
+没有独立的计时器,也没有物品 / 空间 / 人物这些可管理的世界。所以那条链路在运行时被切掉,不是只藏界面:
+
+- `MainViewModel.hasWorld(friend)` 是唯一开关(只有 `AVATAR_BASED` 为 true),这些地方第一道判断都用它:
+  `deliver`(物品目录 / 前置状态 / 剧情账本 / 世界状态 / 世界注入块 / 时间注入计划)、
+  `refreshWorld`、`ensureWorld`、`worldForModel`、`evaluateRollback`、`confirmRollback`、
+  `onClockBackground` / `onClockForeground`、`runConsoleCommand`、`runDirectorTime`、`saveScene`。
+- 本体代入的时间来源仍是 `SceneTime.of(...)` → `TimeManager.formatMinuteAt(now)`(真实时间),
+  注入计划固定为 `TimeRounds.plan(NONE)`(只有常量规则块,没有时间事实),状态行会明确回绝
+  `/time`、`<...>` 与场景保存。
+- 删掉了 `worldLabel` / `chatTimeLabel`:它们只服务顶栏那条小条,小条换成了 `ChatFavorLine`
+  (只要好感度、无底框、无时间与世界文本)。
+- 开发者控制台的角色信息页在 Self-insert 模式下也不再显示空间 / 物品管理器(与主聊天同一个口径)。
+- 单测:`:app:testDebugUnitTest --offline` 全绿;`:app:assembleDebug --offline` 通过。
+  **真机未核对**(按既定约定不启动 App 到物理屏)。
+
+已知取舍 / 下一步:
+
+1. **两套时钟并存**:`<#30>` 只动 `ClockAuthority`,`/time advance` 只动 `ClockState`(剧情时钟)。
+   两者互不同步,所以「世界状态块里的时间」与「时间注入链里的时间」可能不一致。要彻底合并需要
+   让 `<#...>` 走 `ClockSession`,属新任务。
+2. **`PreModelEngine` 没有 UI 入口**:`MainViewModel.initializeWorld(...)` 已实现(灌时钟 + 物品落盘 +
+   降级),但建角色流程不会自动调它 —— 自动开会每次创建角色都发一次付费请求,取舍留给用户拍板。
+   **P1 已把「运行中提案」这条链路做成可用功能**(见下一节),开局世界那条仍然是「接口在、入口没有」。
+3. **真机未核对**:阻塞总结的 Loading/Error 弹窗、导演指令的 System 消息、顶栏状态条、回退弹窗
+   都是「代码上成立」,按约定没启动 App 到物理屏。
+4. `TimeRules.RULES_TEXT` 第 2 条改成了「状态快照里可能出现日期与时段」:世界状态块每轮都带
+   `时间:...`,不改这一句会与规则块「本轮不会向你提供当前时间」正面冲突。
+
+## 空间管理器页(模块 2.2 的 UI 落地)
+
+模块 2.2 的 `SpaceManager` 一直是**纯数据类**:它只被 `runConsoleCommand` 的 `<*地点名>` 与
+`PreModelEngine.apply` 调用,而角色信息页那一行是 `ComingSoonRow("空间管理器")` 占位行 ——
+所以「数据层做好了」与「界面上还写着开发中」两件事同时成立。
+
+- `data/world/SpaceStore.kt`:拓扑按角色持久化(SharedPreferences + **MiniJson**;`encode` / `decode`
+  是纯函数,能在 JVM 单测里真跑往返)。只存拓扑,**不存当前地点** —— 当前地点是 `WorldState.location`,
+  唯一写入口仍是 `WorldStore`;两处各存一份必然打架。
+- `ui/SpaceManagerPage.kt`:「当前地点」头 + 拓扑清单(点一行 = 设为当前地点 / 行内 ± = 改随行人数 /
+  「删除」带确认弹窗,且删除不动当前地点)+ 底部「添加空间」→ `AddSpacePage`(名称必填、描述可空)。
+- `MainViewModel`:`openSpaceManager` / `closeSpaceManager` / `openAddSpace` / `addSpace` /
+  `deleteSpace` / `changeSpaceFollowers` / `setCurrentSpace`;`ensureWorld` 改成
+  `SpaceManager(SpaceStore.load(...), stored.location)`(**之前只喂了当前地点,清单永远是空的**);
+  `persistSpaces` 写完盘后把同一角色那份 `spaceManager` 换新,否则「加完空间立刻发消息」注入的拓扑还是旧的。
+- 接线:`CharacterInfoPage` 的 SPACE 行换成可点入口(草稿形态仍标「创建后可用」——拓扑按角色 id 落盘,
+  草稿还没有 id);`ShellPage` 加两个 SlideOverlay;开发者控制台的 `DevCharacterInfoPage` 也换成真的
+  (存 `DEV_CONSOLE_ID` 自己那份),那里注释里「仍是开发中」的说法随之作废。
+- `deleteFriend` 顺带 `SpaceStore.remove`,不留孤儿条目。
+
+单测:`data/world/SpaceStoreTest`(8 例)钉住往返、坏文本降级、缺 id / 空名跳过、负数夹零、
+引号换行往返、顺序保留。**界面仍未真机核对**(按约定不启动 App 到物理屏)。
+
 ## 时间子系统(阶段一~七)状态
 
 **代码全部落地,并与聊天链路接通。** 单测 348 例全绿,`assembleDebug` 通过。
@@ -191,6 +284,9 @@ comm -23 build/tmp/i18n/ui.txt build/tmp/i18n/en.txt | grep -v '^['"'"'$]'
    错误日志上限 20 条,频繁回滚时可能被刷屏 —— 观察是否需要合并同类项。
 5. **可达性复核**:记忆库入口(角色信息页 / 控制台)、「回滚」入口、`PromptCard` 都不能挂在
    `DevMode.enabled` 这类默认关闭的开关上。当前三者都不门禁 —— 保持。
+   例外是调试类入口:聊天页的记忆索引气泡与「调试记录」共用 `DevMode.enabled`(界面上叫
+   「调试模式」)这一个总开关,这是用户明确要求的(一个开关,不分两个;「全部显示」那个
+   老开关已删除,直接跟随总闸自动开/关)。
 6. `androidTest/MemoryStoreTest.kt` 从未运行过(需要设备 + runner)。按约定不跑 instrumented,
    如果要用请先问用户。
 7. **`reconcile` 现在无条件写盘**:纪元每次都变,内容比较永远不相等,已按此简化;
@@ -237,4 +333,63 @@ sh gradlew :app:assembleDebug --offline        → BUILD SUCCESSFUL
    负数年份在导演面板与回显里能否往返;图标是否为纯黑(不再有灰色观感)。
 8. **创建角色新流程的人工核对**:点「角色代入」/「本体代入」进的草稿页标题是否带模式名、
    草稿里加的物品与改的基准时间是否在点「完成」后落盘、退回表单改点另一种模式后物品是否不再掉落。
+
+
+## GSP-Lite 阶段一(空间数据底座)已落地
+
+代码在 `data/gsp/`,文档在 `docs/gsp/`(规范 / 架构审查 / 测试报告 / 交付报告)。**未接任何 UI 与会话链路**,
+所以不影响现有功能;`:app:testDebugUnitTest` 651 例全绿(`data/gsp` 新增 139 例,T01–T20 全覆盖),
+`:app:assembleDebug` 通过。
+
+- **分层**:`model` → `serialization`(复用 `data/time/MiniJson`)→ `validation` → `schema`(版本/迁移)
+  → `storage`(私有目录文件,原子写)→ `repository`(唯一读写入口,`Result` + `suspend` + `Mutex`)。
+- **存储位置**:`files/gsp/maps/<escaped mapId>.json`,一份地图一个文档;文件名做 `#XXXX` 转义防目录穿越。
+- **必须知道的三条口径**:读宽容(未知字段/未知枚举降级 + 告警)、写严格(校验不过整份拒绝,一字节不写)、
+  未知 `schemaVersion` 一律拒绝(不静默兼容)。解析期丢过实体时**拒绝覆盖写**(防静默删数据)。
+- **还没做的事**:接 UI / 导入器 / GIS 计算 / 寻路;与 `data/world` 的「当前地点」映射;`getAllMaps` 目前
+  fail-fast(一份坏文件整表失败);`MapRepositories.file` 每次新建实例(跨实例并发写靠原子 rename 兜底)。
+  详细限额见 `docs/gsp/GSP_LITE_PHASE1_DELIVERY.md` 第 8 节。
+
+## P1 前置模型(本轮完成)
+
+代码:`data/world/PreModelConfig.kt`(三模式 + 触发判定)、`ui/PreModelSettingsPage.kt`(设置 → 前置模型)、
+`MainViewModel.maybeRunPreModel` / `commitWorldProposal`。审查与方案见 `docs/pre-model/P1_REVIEW.md`。
+
+本轮修掉的真缺陷(每条都有测试):
+
+1. `PreModelConfig.init()` **从未被调用** → 冷启动后模式永远是出厂的「关闭」,用户开过的开关等于没开。
+   现在 `MainActivity.onCreate` 里紧跟 `MemoryPromptStore.init` 读一次。
+2. `proposalPrompt` 用 `take()` 取对话**开头**,与注释「只取尾部」相反 → 对话一长模型看的是旧场景。改 `takeLast`。
+3. 智能触发只判 `atRound - lastRound >= interval` → 删消息 / 回滚让轮数变小后永远不达标,一直哑着。
+   补 `atRound <= lastRound` 分支。
+4. i18n 表里 `"关闭" to "Off"` 与用量页的 `"关闭" to "Close"` 撞同一个 key → 用量页关闭按钮被翻成 Off。
+   `Off` 档中文原文改成「关闭(默认)」。
+5. `deleteFriend` 漏清 `preModelRound`(按角色的内存水位)。
+6. 顶栏状态条的词(`濒死` / `极度饥饿` / `未知之地`)与「好感 {0}」全都没登记 i18n → 英文模式下这一行是中文。
+   现在 `worldLabel` 逐词 `t()`(地点是用户数据,不翻),词表与模板都登记了。
+
+测试:`PreModelTriggerTest`(10)、`WorldProposalRulesTest`(14)、`PreModelProposalTest`(8)、
+`EnStringsPatternsTest` 新增 3 例。全量 `:app:testDebugUnitTest --offline` **706 例 / 0 失败 / 0 跳过**,
+`:app:assembleDebug --offline` 通过。
+
+**仍然没做**:开局世界(`initializeWorld`)没有 UI 入口(继续保持不自动调);智能触发水位只在内存,
+重启后必定跑一次;没有可用 KEY 时设置页没有任何提示。
+
+## P2 GSP-Lite 第二阶段(只出设计,未实施)
+
+`docs/gsp/GSP_LITE_PHASE2_DESIGN.md`:四段流水线(抽取 → AI 补全 → 规范化 → 提交)、
+`UnifiedMapData`(候选数据,**不是** `MapData`)、`MapImporter` 契约、GeoJSON / KML / CSV / 自研 JSON /
+图片 / PDF 六种适配器、职责边界表、规范化规则、三道校验门、17 条任务拆分(P2-01..P2-17)、风险表。
+
+**先做 P2-01 / P2-02 / P2-03**:它们都是阶段一欠下的债(`getAllMaps` fail-fast、`MapRepositories.file`
+每次新建、`unreadable > 0` 无修复通道)。不做这三件,导入器会在「列地图失败」「并发写丢失」
+「坏地图无法重建」三处踩坑。
+
+## 真机验收(P1,未执行)
+
+6 项全部**未执行**:阻塞总结弹窗、导演指令 System 通知、顶栏状态条、时间回退弹窗、指令帮助面板、
+空间管理器页。按既定约定没有把 App 启动到物理屏、也没用 vscreen,所以这些只能记「代码上成立」。
+
+手工验收清单(路径 / 预期现象 / 触发困难的项怎么造条件 / 记录模板)见
+`docs/ui-acceptance/P1_MANUAL_CHECKLIST.md`,由用户手点后回填结果。
 

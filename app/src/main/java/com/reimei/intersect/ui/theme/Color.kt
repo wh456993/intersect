@@ -58,3 +58,28 @@ val bubbleSurface = Color(0xFFDBEAFE)
 
 /** 「我」发出的聊天气泡底色(深色模式)—— 深星蓝;字用 [bubbleSurface]。 */
 val bubbleSurfaceNight = Color(0xFF1E3A8A)
+
+/**
+ * 系统输出(角色卡「背景」)的底色 —— 淡星蓝,不透明度 10%。
+ * 系统输出不是「谁说的话」,所以不用气泡,用一块比气泡更轻的半透明淡蓝小框;
+ * 底色淡,再配一圈 20% 的同色细边框把边界收住。
+ */
+val systemSurface = accent.copy(alpha = 0.1f)
+
+/** 系统输出底色(深色模式)—— 亮星蓝,同样 10%,叠在深底上不会糊成一块。 */
+val systemSurfaceNight = accentNight.copy(alpha = 0.1f)
+
+/** 系统输出小框的边框 —— 同色 20%,比底色重一倍,只用来描边。 */
+val systemBorder = accent.copy(alpha = 0.2f)
+
+/** 系统输出小框的边框(深色模式)。 */
+val systemBorderNight = accentNight.copy(alpha = 0.2f)
+
+/**
+ * 系统输出的字色 —— 略深的星蓝(blue-800)。
+ * 比正文的炭黑浅一档、比 10% 的底色和 20% 的边框重得多,既不扎眼也不会和框混在一起。
+ */
+val systemText = Color(0xFF1E40AF)
+
+/** 系统输出的字色(深色模式)—— 深底上要反过来取浅星蓝(blue-300),同样软和。 */
+val systemTextNight = Color(0xFF93C5FD)

@@ -21,13 +21,19 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.reimei.intersect.data.BackgroundSetting
+import com.reimei.intersect.data.AppLog
 import com.reimei.intersect.data.BugLog
 import com.reimei.intersect.data.DevMode
 import com.reimei.intersect.data.Heartbeat
 import com.reimei.intersect.data.LangSetting
+import com.reimei.intersect.data.LogSettings
 import com.reimei.intersect.data.MeProfile
 import com.reimei.intersect.data.MemoryPromptStore
+import com.reimei.intersect.data.OutputPathSetting
 import com.reimei.intersect.data.ThemeSetting
+import com.reimei.intersect.data.ThinkingSetting
+import com.reimei.intersect.data.inspect.Inspector
+import com.reimei.intersect.data.world.PreModelConfig
 import com.reimei.intersect.search.SearchIndexer
 import com.reimei.intersect.service.startKeepAlive
 import com.reimei.intersect.ui.theme.AppTheme
@@ -51,12 +57,27 @@ class MainActivity : AppCompatActivity() {
     LangSetting.init(this)
     // 后台设置(后台常驻 / 退出后从最近任务隐藏)
     BackgroundSetting.init(this)
+    // 思考内容怎么显示(设置里那个开关):组合之前先读一遍,否则重启后永远回到「自动折叠」
+    ThinkingSetting.init(this)
+    com.reimei.intersect.data.StreamingSetting.init(this)
+    // 文件默认路径:设了之后备份与各类导出直接写进去,不再每次弹系统选择器
+    OutputPathSetting.init(this)
     // 开发者模式:关着时界面上没有任何存储层信息,开着主聊天才有「全部显示」入口
     DevMode.init(this)
+    // 日志设置(常规 / 详细两个通道):先读一遍再组合界面
+    LogSettings.init(this)
+    // 日志落盘(私有目录里的 app.log / debug.log):放在 BugLog 之前,
+    // 这样启动阶段的日志也能进详细通道(如果用户开着的话)
+    AppLog.init(this)
+    // 调试记录(Inspector)的文件仓库:调试模式关着时它不会被写入
+    Inspector.init(this)
     // 黑匣子日志:装崩溃处理器 + 起写入协程(「测试反馈」生成的报告要读它)
     BugLog.init(this)
     // 总结记忆提示词的自定义开关(开发者模式下可以在记忆库页改)
     MemoryPromptStore.init(this)
+    // 前置模型设置(关闭 / 智能触发 / 每轮分析):必须在组合之前读一遍,
+    // 否则进程重启后内存里永远是出厂的「关闭」,用户开过的开关等于没开
+    PreModelConfig.init(this)
     // 常驻开着的话顺手确认服务在跑:进程被系统回收后重启是全新进程,状态得自己接上
     if (BackgroundSetting.keepAlive) startKeepAlive()
 

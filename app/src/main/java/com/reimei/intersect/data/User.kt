@@ -43,7 +43,7 @@ data class User(
   val uid: Long? = null,
 ) {
   companion object {
-    /** 「我」:UID 固定 1,由 [UidStore.ME_UID] 定义。 */
+    /** 「我」:UID 固定 0,由 [UidStore.ME_UID] 定义。 */
     val Me: User = User(
       "self",
       MeProfile.DEFAULT_NAME,

@@ -193,6 +193,10 @@ class EnStringsPatternsTest {
       "会话 +1 / 补充 2(3 条消息)",
       "记忆 +2",
       "模型配置 +1 / 更新 0",
+      // 「我」自己的名片:整包卡片上的补充说明、规模概览与恢复结果
+      "还会带上你自己的头像、昵称、签名与在线状态。",
+      "你的个人资料",
+      "个人资料已恢复",
       "已保存到你选择的位置:\nintersect-chats-20240101-120000.json",
     )
     samples.forEach { assertTranslated(it) }
@@ -208,6 +212,52 @@ class EnStringsPatternsTest {
       "备份口令",
       "备份口令必须是 6 位数字",
     ).forEach { assertFalse("翻译表里还留着「$it」", EnStrings.exact.containsKey(it)) }
+  }
+
+  @Test
+  fun `空间管理器的随行人数会翻成英文`() {
+    // 行内数字由 "$followers 人" 拼出来,只能靠规则反查
+    assertEquals("3 people", assertTranslated("3 人"))
+    assertEquals("0 people", assertTranslated("0 人"))
+  }
+
+  @Test
+  fun `顶栏状态条的词与好感度都会翻译`() {
+    // 数值→词表里的每个词都要登记:顶栏那一行是界面文案,英文模式下不能留中文
+    listOf(
+      "已逝", "濒死", "濒危", "重伤", "轻伤", "康健",
+      "饱足", "微饿", "饥饿", "极度饥饿",
+      "未知之地",
+    ).forEach { assertTranslated(it) }
+    // 好感度是带占位符的模板:整串登记,替换由 t() 完成(所以这里直接查表)
+    assertEquals("Affinity {0}", EnStrings.exact["好感 {0}"])
+  }
+
+  @Test
+  fun `前置模型设置页的文案都会翻译`() {
+    // 静态文案:四个取值(三档模式 + 跟随会话)
+    listOf(
+      "前置模型",
+      "关闭(默认)",
+      "智能触发",
+      "每轮分析",
+      "触发间隔",
+      "跟随会话",
+      "关闭:不跑前置模型,一次请求都不发。",
+      "智能触发:每隔若干轮跑一次,间隔在下面选。",
+      "每轮分析:每条回复落地后都跑一次,最贵也最细。",
+      "它只给出状态提案,正式状态要经过程序校验才会写入;失败或超时都不影响主聊天。",
+      "没有可用的 API KEY 时不会运行。",
+    ).forEach { assertTranslated(it) }
+    // 间隔档位由常量拼出来,只能靠规则反查
+    listOf("每 10 轮", "每 20 轮", "每 30 轮", "每 50 轮").forEach { assertTranslated(it) }
+    assertEquals("Every 20 rounds", translate("每 20 轮"))
+  }
+
+  @Test
+  fun `用量页的关闭按钮不会被前置模型的关闭档抢走`() {
+    // 中文当 key 的表里同一个「关闭」只能是一个意思:用量页那个是「关掉面板」,不能翻成 Off
+    assertEquals("Close", translate("关闭"))
   }
 
   @Test

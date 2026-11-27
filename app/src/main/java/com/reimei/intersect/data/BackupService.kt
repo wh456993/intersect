@@ -63,6 +63,8 @@ data class RestoreResult(
   val memoriesAdded: Int = 0,
   val apiKeysAdded: Int = 0,
   val apiKeysUpdated: Int = 0,
+  /** 这份备份里带了「我」的名片(昵称 / 头像 / 签名 / 在线状态),并且已经写回。 */
+  val profileRestored: Boolean = false,
 ) {
   fun summary(): String = buildList {
     if (charactersAdded > 0 || charactersUpdated > 0) {
@@ -77,6 +79,9 @@ data class RestoreResult(
     if (apiKeysAdded > 0 || apiKeysUpdated > 0) {
       add("模型配置 +$apiKeysAdded / 更新 $apiKeysUpdated")
     }
+    if (profileRestored) {
+      add("个人资料已恢复")
+    }
   }.joinToString(" · ").ifEmpty { "没有可恢复的内容" }
 }
 
@@ -85,6 +90,8 @@ data class RestoreResult(
  *
  * 备份页上是三张卡片 + 一份整包([BackupSection]):聊天记录、角色卡、模型配置,
  * 以及把全部数据一起带走的「软件备份」。恢复端按文件头声明的那一类写回,不会顺手动到别的数据。
+ * 整包还会带上「我」自己的名片(昵称 / 头像 / 签名 / 在线状态,[MeProfile]):它不属于任何角色卡,
+ * 只跟着整包走;单独的卡片里不带它,免得导一份角色卡就把本机的名片改掉。
  *
  * 聊天记录与角色卡导出前先在界面上选一个具体的角色([pickList] 提供候选,[prepare] 按 id 过滤);
  * 导出聊天记录时,**所选会话各自的记忆也跟着一起走** —— 记忆不再有单独的卡片。
@@ -222,6 +229,8 @@ object BackupService {
         memories = MemoryStore.loadAll(context),
         apiKeys = ApiKeyStore.load(context),
         avatars = avatarsOf(context, characters),
+        // 「我」的名片不属于任何角色卡:昵称 / 头像 / 签名 / 在线状态得自己带上
+        me = MeProfile.snapshot(context),
       )
     }
   }
@@ -311,7 +320,7 @@ object BackupService {
     }
   }
 
-  /** 整包恢复:四段各按同一个 [mode] 写回一次,彼此不串。 */
+  /** 整包恢复:各段按同一个 [mode] 写回一次,彼此不串。 */
   private fun restoreAll(
     context: Context,
     payload: BackupPayload,
@@ -323,6 +332,7 @@ object BackupService {
     val chats = restoreChats(context, payload, mode, section, withMemories = false)
     val memories = restoreMemories(context, payload, mode, section, missingAsEmpty = true)
     val apiKeys = restoreApiKeys(context, payload, mode, section)
+    val profile = restoreMe(context, payload)
     return RestoreResult(
       mode = mode,
       section = section,
@@ -334,7 +344,21 @@ object BackupService {
       memoriesAdded = memories.memoriesAdded,
       apiKeysAdded = apiKeys.apiKeysAdded,
       apiKeysUpdated = apiKeys.apiKeysUpdated,
+      profileRestored = profile,
     )
+  }
+
+  /**
+   * 写回「我」的名片(昵称 / 头像 / 签名 / 在线状态),返回是否真写了。
+   *
+   * 合并与覆盖都直接以备份为准:自己的资料只有一份,没有「本机已有就不动」的余地 ——
+   * 一份整包备份恢复回来,用户期望看到的就是导出当时那张名片。
+   * 老备份里没有这一段([BackupPayload.me] 为 null)时什么都不做,也不报错。
+   */
+  private fun restoreMe(context: Context, payload: BackupPayload): Boolean {
+    val me = payload.me ?: return false
+    MeProfile.restore(context, me)
+    return true
   }
 
   /** 清空本机全部聊天记录,返回清掉的会话数。 */
@@ -454,6 +478,9 @@ object BackupService {
           }
           // 本机没有绑定 KEY 时才用备份里的绑定关系,避免把用户的当前选择改掉
           if (local.apiKeyId == null && chat.apiKeyId != null) local.apiKeyId = chat.apiKeyId
+          // 深度思考开关同样取并集:备份里开着而本机没开就补上。
+          // 代价是「用户刚手动关掉」也分不出来,也会被备份重新打开 —— 只能是取并集。
+          if (!local.thinking && chat.thinking) local.thinking = chat.thinking
         }
       }
     }
@@ -565,12 +592,20 @@ internal fun mergeBackupMsgs(target: Chat, source: Chat): Int {
     val pending = remaining[msgsKey(msg)]
     val local = if (pending.isNullOrEmpty()) null else pending.removeAt(0)
     if (local != null) {
-      // 同一轮本机已有:只把备份里的记忆索引补过去,不新增消息
+      // 同一轮本机已有:只把备份里的记忆索引 / 思考过程补过去,不新增消息
       if (local.memory == null) local.memory = msg.memory
+      if (local.thinking.isNullOrBlank()) local.thinking = msg.thinking
     } else {
-      // 记忆索引跟着消息一起搬:恢复出来的那一轮仍然记得自己是谁、什么时候落过盘
+      // 记忆索引与思考过程跟着消息一起搬:恢复出来的那一轮仍然带得回来自己的思考内容
       target.msgs.add(
-        Msg(msg.from, msg.text, time = msg.time, memory = msg.memory).apply { read = msg.read }
+        Msg(
+          msg.from,
+          msg.text,
+          time = msg.time,
+          memory = msg.memory,
+          system = msg.system,
+          thinking = msg.thinking,
+        ).apply { read = msg.read }
       )
       added++
     }
@@ -578,7 +613,14 @@ internal fun mergeBackupMsgs(target: Chat, source: Chat): Int {
   return added
 }
 
-private fun msgsKey(msg: Msg): String = "${msg.from.id}\u0000${msg.text}"
+/**
+ * 合并时的去重键:**系统输出与普通消息分开算**。
+ *
+ * 同一段文字既可能是角色卡背景(系统输出),也可能是用户自己打的,两者是各自独立的两条
+ * (居中显示的那条不能被合并掉),所以类型也要进键里。
+ */
+private fun msgsKey(msg: Msg): String =
+  "${if (msg.system) "system" else "msg"}\u0000${msg.from.id}\u0000${msg.text}"
 
 /**
  * 按勾选结果过滤导出内容:[ids] 为 null 表示整套带走,[ids] 非 null 时只留下 id 在其中的实体。

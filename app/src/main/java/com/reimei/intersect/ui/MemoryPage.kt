@@ -47,10 +47,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reimei.intersect.data.memory.MemoryPipeline
+import com.reimei.intersect.data.memory.MemoryRepair
 import com.reimei.intersect.data.memory.MemoryRepository
 import com.reimei.intersect.data.memory.MicroSummaryEntity
 import com.reimei.intersect.data.memory.NodeSummaryEntity
 import com.reimei.intersect.i18n.Text
+import com.reimei.intersect.i18n.t
 import com.reimei.intersect.search.EmbeddingEngine
 import com.reimei.intersect.search.HybridSearchEngine
 import com.reimei.intersect.search.SearchChatUseCase
@@ -95,11 +97,17 @@ fun MemoryLibraryPage(
   /** 顶部一行说明(控制台用它标一句「这份记忆挂在哪个数据源上」);null 不显示。 */
   note: String? = null,
   onBack: () -> Unit,
+  allowRepairPreview: Boolean = false,
+  /** 记忆被改动过(修复 / 恢复备份)之后的通知:调用方据此让聊天页重新读库。 */
+  onChanged: () -> Unit = {},
 ) {
   BackHandler { onBack() }
 
   val context = LocalContext.current
 
+  var showRepair by remember(friendId) { mutableStateOf(false) }
+  /** 修复入口那一行的现状(计数器):落后多少轮、有几条脏大总结。只读库,不发请求。 */
+  var repairStatus by remember(friendId) { mutableStateOf<MemoryRepair.Status?>(null) }
   var layer by remember(friendId) { mutableStateOf(MemoryLayer.Immediate) }
   // 新的在前:轮次越靠后越新(同一轮次的再按 id 排)
   var micros by remember(friendId) { mutableStateOf<List<MicroSummaryEntity>>(emptyList()) }
@@ -130,6 +138,22 @@ fun MemoryLibraryPage(
     nodes = loadOrElse({ repository.allNode(friendId) }, emptyList())
       .sortedWith(compareByDescending<NodeSummaryEntity> { it.toRound }.thenByDescending { it.id })
     refreshing = false
+  }
+
+  // 修复入口的现状:换角色 / 总结跑完 / 修复完都重读一次(纯读库)
+  LaunchedEffect(friendId, version, reloadTick, allowRepairPreview) {
+    if (!allowRepairPreview) return@LaunchedEffect
+    repairStatus = loadOrElse({ MemoryRepair.status(context, friendId) }, null)
+  }
+  if (showRepair) {
+    MemoryRepairSheet(
+      friendId = friendId,
+      onClose = { showRepair = false },
+      onChanged = {
+        reloadTick++
+        onChanged()
+      },
+    )
   }
 
   // 手动搜索(不在输入时触发):每次点「搜索」把 searchTick +1
@@ -184,6 +208,9 @@ fun MemoryLibraryPage(
       onBack = onBack,
       onAction = {}
     )
+    if (allowRepairPreview) {
+      MemoryRepairRow(status = repairStatus, onClick = { showRepair = true })
+    }
     MemoryLayerTabs(current = layer, onPick = { layer = it })
     if (note != null) {
       Text(
@@ -228,8 +255,39 @@ fun MemoryLibraryPage(
   }
 }
 
-/** 三个页签的切换行:选中项用主题色 + 一条短底线,和设置页的分段选择一致。 */
+/**
+ * 「记忆修复」入口那一行。
+ *
+ * 右边一行是计数器算出来的现状:落后多少轮 / 有几条脏大总结(见 [MemoryRepair.Status]);
+ * 两者都没问题时说「已同步」。**只提示,不自动修复**:一次全量重建是几十次付费请求,
+ * 必须由用户点进去确认(选模型、看估价、备份)之后才发。
+ */
 @Composable
+private fun MemoryRepairRow(status: MemoryRepair.Status?, onClick: () -> Unit) {
+  val label = when {
+    status == null -> t("分析中...")
+    status.dirtyNodes > 0 && status.behind > 0 -> t("落后 {0} 轮 · 脏 {1} 条", status.behind, status.dirtyNodes)
+    status.dirtyNodes > 0 -> t("脏大总结 {0} 条", status.dirtyNodes)
+    status.behind > 0 -> t("落后 {0} 轮", status.behind)
+    else -> t("已同步 · 共 {0} 轮", status.rounds)
+  }
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text("记忆修复", Modifier.weight(1f), fontSize = 13.sp, color = AppTheme.colors.iconCurrent)
+    Text(
+      label,
+      fontSize = 11.sp,
+      color = if (status?.suggested == true) AppTheme.colors.iconCurrent else AppTheme.colors.more,
+    )
+  }
+}
+
+/** 三个页签的切换行:选中项用主题色 + 一条短底线,和设置页的分段选择一致。 */@Composable
 private fun MemoryLayerTabs(current: MemoryLayer, onPick: (MemoryLayer) -> Unit) {
   Row(
     Modifier

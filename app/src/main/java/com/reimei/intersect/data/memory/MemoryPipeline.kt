@@ -18,6 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -50,7 +52,48 @@ object MemoryPipeline {
   /** 正在跑的角色集合(只在主线程读写,加锁只是为了防御性的可见性)。 */
   private val running = mutableSetOf<String>()
 
+  /**
+   * 被**强行暂停**的角色集合([pauseForRepair] 写入)。
+   *
+   * 记忆修复最后要整表替换这个角色的微总结 / 大总结:修复期间流水线若还写入一条微总结,
+   * 那条记录要么被替换掉(白花钱),要么让水位停在半路(下一轮重复总结同一段)。
+   * 所以修复一开始就把这个角色的所有总结入口闸掉,`finally` 里放开。
+   *
+   * 与 [running] 共用同一把锁(监视器是 [running]),保证「暂停」与「占单飞标记」
+   * 之间不会有窗口期挤进一次总结。
+   */
+  private val pausedForRepair = mutableSetOf<String>()
+
   fun isRunning(friendId: String): Boolean = synchronized(running) { running.contains(friendId) }
+
+  /** 这个角色的总结流水线是不是正被记忆修复暂停着。 */
+  fun isPausedForRepair(friendId: String): Boolean =
+    synchronized(running) { pausedForRepair.contains(friendId) }
+
+  /**
+   * 强行暂停这个角色的总结流水线。
+   *
+   * 返回 false 表示**此刻已经有总结在跑**:修复不该开始(两边写库会交错),调用方据此中止。
+   * 这是唯一的拦截点 —— 不做等待、不做排队,让用户过一会儿再点。
+   */
+  fun pauseForRepair(friendId: String): Boolean = synchronized(running) {
+    if (running.contains(friendId)) {
+      false
+    } else {
+      pausedForRepair.add(friendId)
+      BugLog.log("总结", "暂停流水线:记忆修复开始 friend=$friendId")
+      true
+    }
+  }
+
+  /** 放开 [pauseForRepair] 的闸门(修复结束,成功或失败都要调用)。 */
+  fun resumeForRepair(friendId: String) {
+    synchronized(running) {
+      if (pausedForRepair.remove(friendId)) {
+        BugLog.log("总结", "恢复流水线:记忆修复结束 friend=$friendId")
+      }
+    }
+  }
 
   /**
    * 该不该现在总结:轮数攒够 [MICRO_EVERY_ROUNDS] 的整数倍就总结一次。
@@ -150,6 +193,10 @@ object MemoryPipeline {
     if (!forced && !isDue(rounds.size)) return false
     if (apiKey == null) return false
     if (rounds.isEmpty()) return false
+    if (isPausedForRepair(friendId)) {
+      BugLog.log("总结", "跳过:记忆修复进行中,流水线已暂停 friend=$friendId")
+      return false
+    }
     if (!markRunning(friendId)) {
       BugLog.log("总结", "跳过:已有总结在跑 friend=$friendId")
       return false
@@ -383,8 +430,171 @@ object MemoryPipeline {
     }
   }
 
+  /** 占单飞标记;[pausedForRepair] 期间也拒绝占位(与暂停共用一把锁,不留窗口期)。 */
   private fun markRunning(friendId: String): Boolean = synchronized(running) {
-    if (running.contains(friendId)) false else running.add(friendId)
+    if (running.contains(friendId) || pausedForRepair.contains(friendId)) {
+      false
+    } else {
+      running.add(friendId)
+    }
+  }
+
+  // ── 模块 4.1:阻塞式总结(主聊天用) ──
+  //
+  // 与上面那套 fire-and-forget 的区别:这里的调用方**等结果**,拿不到成功就不放行用户消息。
+  // 复用同一批纯函数(nextRange / decideCommit / commitMicro),但结果要能区分成三种:
+  // 写进去了 / 本来就没内容 / 失败。
+
+  /** 阻塞式总结的互斥锁:同一时刻只允许一条(后来的挂起等待,不会并发跑两份)。 */
+  private val blockingMutex = Mutex()
+
+  /** 一次阻塞式总结的结局。 */
+  sealed class BlockingOutcome {
+    /** 真的写进了新数据。 */
+    data object Committed : BlockingOutcome()
+
+    /** 没有可总结的轮次(水位到头)—— 这不是失败,应该放行。 */
+    data object NothingToDo : BlockingOutcome()
+
+    /** 失败(网络 / 解析 / 防脏数据判掉),[message] 直接给用户看。 */
+    data class Failed(val message: String) : BlockingOutcome()
+  }
+
+  /**
+   * 模块 4.1 —— **阻塞式**执行一次记忆总结(需求契约的入口)。
+   *
+   * 三条约束:
+   * 1. **Mutex 单飞**:并发调用会排队,不会同时跑两份总结;
+   * 2. **防脏数据快照比对**:启动前记一次消息条数,落库前再比一次(与异步链路同一套
+   *    [decideCommit]);期间消息被删/回滚过,这次结果作废 → 返回 failure;
+   * 3. **异常不吞**:任何网络/解析异常都转成 `Result.failure`,调用方据此阻断发送。
+   *
+   * @return `Result.success(Unit)` = 已固化(或本来就没内容可固化);`Result.failure` = 失败,不可放行。
+   */
+  suspend fun executeBlockingSummary(
+    context: Context,
+    friendId: String,
+    apiKey: ApiKey?,
+    rounds: List<List<Msg>>,
+    messageCount: () -> Int,
+  ): Result<Unit> =
+    executeBlockingSummaryOutcome(context, friendId, apiKey, rounds, messageCount).map { }
+
+  /**
+   * 与 [executeBlockingSummary] 同一段逻辑,但把**结局**也交出来:
+   * [BlockingOutcome.Committed] 表示真的写进了新数据,[BlockingOutcome.NothingToDo] 表示水位到头。
+   *
+   * 主聊天需要这个区分:只有真的写过新总结,才该把下一轮标成「总结轮」
+   * (`summaryRoundPending`),否则会凭空推进 `last_summary_period` 并吞掉导演补丁。
+   */
+  suspend fun executeBlockingSummaryOutcome(
+    context: Context,
+    friendId: String,
+    apiKey: ApiKey?,
+    rounds: List<List<Msg>>,
+    messageCount: () -> Int,
+  ): Result<BlockingOutcome> {
+    if (rounds.isEmpty()) return Result.success(BlockingOutcome.NothingToDo)
+    if (apiKey == null) return Result.failure(IllegalStateException("没有可用的 API KEY,无法固化记忆"))
+    val appContext = context.applicationContext
+    return blockingMutex.withLock {
+      // 记忆修复进行中:这一轮不总结,直接当「没内容」放行。
+      // 不报失败 —— 报失败会把用户的发送拦在一张错愕的弹窗上;而修复那边有消息条数比对,
+      // 用户真的发出新消息时那次修复会自己中止,不会拿旧快照覆盖新记忆。
+      if (isPausedForRepair(friendId)) {
+        BugLog.log("总结", "跳过:记忆修复进行中,阻塞式总结已暂停 friend=$friendId")
+        return@withLock Result.success(BlockingOutcome.NothingToDo)
+      }
+      if (!markRunning(friendId)) {
+        // 「忙」不是失败,但阻塞链路必须给用户一个明确的下一步:提示稍后重试,不要静默跳过
+        return@withLock Result.failure(IllegalStateException("上一次总结还没结束,请稍后重试"))
+      }
+      try {
+        val snapshotCount = messageCount()
+        val outcome = try {
+          runBlockingOnce(appContext, friendId, apiKey, rounds, snapshotCount, messageCount)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          BugLog.log("总结", e)
+          BlockingOutcome.Failed(e.message?.takeIf { it.isNotBlank() } ?: "总结请求失败")
+        }
+        when (outcome) {
+          is BlockingOutcome.Failed -> Result.failure(IllegalStateException(outcome.message))
+          else -> Result.success(outcome)
+        }
+      } finally {
+        clearRunning(friendId)
+      }
+    }
+  }
+
+  /**
+   * 主聊天的到期判定:**已完成轮数 + 1** 才是用户即将发出的那一轮。
+   *
+   * 抽成纯函数是为了让「19 轮时该拦、20 轮时不该再拦」这种只剩一轮的边界能被单测钉住 ——
+   * `send()` 与 [isBlockingDue] 对轮次的口径一旦不一致,阻塞总结就永远不会真正执行。
+   */
+  fun isBlockingRound(doneRounds: Int): Boolean = isDue(doneRounds + 1)
+
+  /**
+   * 阻塞式总结的「水位之后还有没有内容」判定。
+   *
+   * **到期(20 的倍数)由调用方判**:主聊天用的是「已完成轮数 + 1」(即将构成的那一轮),
+   * 而 [rounds] 里还没有那一条消息,两处口径必须由调用方统一,不能在这里再判一次
+   * (否则 19 轮时 `isDue(19) == false`,永远触发不了)。
+   *
+   * 水位取 `max(数据库微总结水位, 强制跳过水位)`:跳过过的段不再重复拦。
+   */
+  suspend fun isBlockingDue(
+    context: Context,
+    friendId: String,
+    rounds: List<List<Msg>>,
+  ): Boolean {
+    val covered = runCatching {
+      val dbCovered = MemoryRepository.get(context.applicationContext)
+        .recentMicro(friendId, 1).firstOrNull()?.toRound ?: 0
+      maxOf(dbCovered, SummarySkipStore.skippedRound(context.applicationContext, friendId))
+    }.getOrDefault(SummarySkipStore.skippedRound(context.applicationContext, friendId))
+    return nextRange(covered, rounds) != null
+  }
+
+  /** 真正跑一次阻塞总结(不占锁、不吞异常:异常由 [executeBlockingSummary] 统一转换)。 */
+  private suspend fun runBlockingOnce(
+    context: Context,
+    friendId: String,
+    apiKey: ApiKey,
+    rounds: List<List<Msg>>,
+    snapshotCount: Int,
+    messageCount: () -> Int,
+  ): BlockingOutcome {
+    val repo = MemoryRepository.get(context)
+    val dbCovered = runCatching { repo.recentMicro(friendId, 1).firstOrNull()?.toRound ?: 0 }
+      .getOrDefault(0)
+    val covered = maxOf(dbCovered, SummarySkipStore.skippedRound(context, friendId))
+    val range = nextRange(covered, rounds) ?: return BlockingOutcome.NothingToDo
+    BugLog.log(
+      "总结",
+      "阻塞式总结 friend=$friendId · 水位 $covered · 本次第 ${range.fromRound}-${range.toRound} 轮"
+    )
+    val meta = runCatching { repo.loadMeta(friendId, liveMeta(context, friendId)) }.getOrNull()
+    val result = MicroSummarizer.summarize(
+      apiKey = apiKey,
+      rounds = MemoryRounds.texts(range.rounds, range.fromRound),
+      meta = meta,
+      maxTokens = targetTokens(context, friendId),
+    )
+    (result as? MicroSummaryResult.Ok)?.let { recordUsage(context, apiKey, friendId, it.usage) }
+    val ok = result as? MicroSummaryResult.Ok
+      ?: return BlockingOutcome.Failed(
+        (result as? MicroSummaryResult.Fail)?.message?.takeIf { it.isNotBlank() } ?: "总结失败"
+      )
+    if (!commitMicro(context, friendId, range, ok, snapshotCount, messageCount())) {
+      return BlockingOutcome.Failed("总结结果已作废:这段时间的消息被删过,或这一段已经总结过")
+    }
+    // 大总结仍是「锦上添花」:失败不影响这次已经落库的微总结
+    runCatching { summarizeNodeIfReady(context, friendId, apiKey, snapshotCount, messageCount) }
+    return BlockingOutcome.Committed
   }
 
   private fun clearRunning(friendId: String) {

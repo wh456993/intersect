@@ -132,6 +132,47 @@ class BackupFormatTest {
     assertNull(restored.chats)
     assertNull(restored.memories)
     assertNull(restored.apiKeys)
+    // 单类导出不带「我」的名片:导一份角色卡不该顺手改掉本机的昵称与头像
+    assertNull(restored.me)
+  }
+
+  /** 整包里的「我」:昵称、签名、在线状态与头像图片本身都要原样带走。 */
+  @Test
+  fun meProfileRoundTrip() {
+    val full = BackupPayload(
+      characters = listOf(friend),
+      chats = payload.chats,
+      apiKeys = payload.apiKeys,
+      me = MeSnapshot(
+        name = "小先",
+        signature = "平行宇宙没有交点",
+        status = "online",
+        avatar = byteArrayOf(9, 8, 7),
+      ),
+    )
+    val restored = BackupFormat.payloadFromJson(
+      BackupSection.Full,
+      BackupFormat.payloadJson(full)
+    )
+
+    val me = restored.me!!
+    assertEquals("小先", me.name)
+    assertEquals("平行宇宙没有交点", me.signature)
+    assertEquals("online", me.status)
+    // 头像带的是图片本身,不是本机那个绝对路径
+    assertArrayEquals(byteArrayOf(9, 8, 7), me.avatar)
+    assertEquals(1, restored.counts().profile)
+  }
+
+  /** 老备份里没有「me」这一段:照旧能读,只是不带名片(不能因此判成损坏)。 */
+  @Test
+  fun meProfileMissingInOldBackup() {
+    val restored = BackupFormat.payloadFromJson(
+      BackupSection.Characters,
+      BackupFormat.payloadJson(BackupPayload(characters = listOf(friend)))
+    )
+    assertNull(restored.me)
+    assertEquals(0, restored.counts().profile)
   }
 
   @Test

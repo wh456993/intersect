@@ -12,7 +12,7 @@ import org.junit.Test
  * 1. `messages` 数组顺序恒为 `[system, user(状态快照), assistant(历史回复), user(当前输入)]`
  *    (首轮没有角色回复时为 3 条);
  * 2. `system` 里**没有**任何动态数据 —— 同一段历史连问两次,字面量逐字节一致;
- * 3. 状态快照首行是固定标注;
+ * 3. 状态快照以元信息块开头(没有额外的标注行);
  * 4. 当前输入永远是最后一条,且带 `[时间]` 前缀与物品信息。
  */
 class ChatServiceSegmentPayloadTest {
@@ -38,7 +38,7 @@ class ChatServiceSegmentPayloadTest {
   fun `消息顺序是 system 快照 回复 当前输入`() {
     val messages = ChatService.messages(friend, rounds(3) + me("现在呢"), items, memory)
     assertEquals(listOf("system", "user", "assistant", "user"), messages.map { it.role })
-    assertEquals(1, messages.indexOfFirst { it.content.startsWith(ChatService.SNAPSHOT_HEADER) })
+    assertEquals(1, messages.indexOfFirst { it.content.startsWith(MetaInfo.HEADER) })
     assertEquals("回 3", messages.first { it.role == "assistant" }.content)
     assertEquals("现在呢", messages.last().content)
   }
@@ -58,7 +58,7 @@ class ChatServiceSegmentPayloadTest {
     val system = first.first().content
     assertEquals("静态前缀必须逐字节一致", system, later.first().content)
     // 状态、记忆、当前输入一律不进 system
-    assertFalse(system.contains(ChatService.SNAPSHOT_HEADER))
+    assertFalse(system.contains(MetaInfo.HEADER))
     assertFalse(system.contains("黄昏"))
     assertFalse(system.contains("镇口酒馆"))
     assertFalse(system.contains("两人一路走到镇口"))
@@ -70,10 +70,9 @@ class ChatServiceSegmentPayloadTest {
   }
 
   @Test
-  fun `状态快照的首行是固定标注`() {
+  fun `状态快照直接以元信息块开头`() {
     val content = ChatService.snapshotBlock(MetaInfo.empty(friend.id), memory)
-    assertTrue(content.startsWith(ChatService.SNAPSHOT_HEADER))
-    assertTrue(content.indexOf(ChatService.SNAPSHOT_HEADER) < content.indexOf(MetaInfo.HEADER))
+    assertTrue(content.startsWith(MetaInfo.HEADER))
   }
 
   @Test

@@ -10,10 +10,29 @@ import androidx.compose.runtime.setValue
 import java.io.File
 
 /**
+ * 「我」在备份里的一份名片:昵称、签名、在线状态与头像图片本身。
+ *
+ * 头像在本机是 `filesDir/me_avatar.jpg` 这个绝对路径下的文件,换个设备 / 卸载重装就没了,
+ * 所以备份里带的是图片字节([avatar]);从没设置过头像时是 null。
+ *
+ * 刻意不用 data class:[avatar] 是 ByteArray,data class 生成的 equals 只比引用,
+ * 拿它做相等判断会静默判错。
+ */
+class MeSnapshot(
+  val name: String,
+  val signature: String,
+  val status: String? = null,
+  val avatar: ByteArray? = null,
+)
+
+/**
  * 当前登录用户的个人资料(头像 / 昵称 / 签名)。
  *
  * 三个字段都是「改完即生效」:写入即落盘,界面上的状态直接驱动 Me 页面,
  * 没有单独的保存动作。
+ *
+ * 整包备份([BackupService] 的 [BackupSection.Full])会把这份资料一起带走 —— 它不属于任何角色卡,
+ * 只能由这里自己导出 / 写回([snapshot] / [restore])。
  */
 object MeProfile {
   private const val PREFS = "me_profile"
@@ -92,6 +111,42 @@ object MeProfile {
   fun setStatus(context: Context, value: UserStatus?) {
     status = value
     prefsOf(context).edit().putString(KEY_STATUS, value?.key).apply()
+  }
+
+  // ---------------------------------------------------------------- 备份
+
+  /** 取出当前的这份名片,给它塞进整包备份。没设置过头像时 [MeSnapshot.avatar] 为 null。 */
+  fun snapshot(context: Context): MeSnapshot {
+    init(context)
+    val file = avatarFile(context)
+    val avatar = if (avatarVersion > 0 && file.exists()) {
+      runCatching { file.readBytes() }.getOrNull()
+    } else {
+      null
+    }
+    return MeSnapshot(name = name, signature = signature, status = status?.key, avatar = avatar)
+  }
+
+  /**
+   * 把备份里的名片写回本机(合并与覆盖都直接以备份为准:自己的资料只有一份,没有「补充」的余地)。
+   *
+   * 空值不写 —— 手改过的备份文件里可能是空串,那不该把名片清成空白;
+   * 头像只在备份里带了图片时才替换,没带就保持本机现状,不因为备份里没有就把头像删掉。
+   *
+   * 写回的同时会更新内存里的状态,界面不用重启就能看到新昵称与新头像。
+   */
+  fun restore(context: Context, backup: MeSnapshot) {
+    init(context)
+    backup.name.takeIf { it.isNotBlank() }?.let { setName(context, it) }
+    backup.signature.takeIf { it.isNotBlank() }?.let { setSignature(context, it) }
+    setStatus(context, UserStatus.fromKey(backup.status))
+    backup.avatar?.takeIf { it.isNotEmpty() }?.let { bytes ->
+      runCatching {
+        avatarFile(context).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+        // 版本号 +1:头像变了,Bitmap 缓存要失效,界面才会重新解码
+        onAvatarSaved(context)
+      }
+    }
   }
 
   private fun prefsOf(context: Context): SharedPreferences {

@@ -43,39 +43,53 @@ fun LangButton(
   )
 }
 
+/**
+ * 通用标题栏:**标题行** + 可选的一行**附注**(见 [bottom])。
+ *
+ * [rowHeight] 只影响标题行本身:会话页把它调矮一点,把省下来的高度让给下面那一行好感度
+ * (没有底框、只有一行小字,见 `ChatFavorLine`),整块顶栏就只是「一行标题 + 一行小字」,而不是凭空长高半个标题栏。
+ * 其余页面不传,行为与原来的 48dp 完全一致。
+ *
+ * [bottom] 排在标题行下面、和标题行共用同一块底色,所以看起来是同一条顶栏的延伸。
+ */
 @Composable
 fun TitleBar(
   title: String,
   onBack: (() -> Unit)? = null,
+  rowHeight: Dp = 48.dp,
+  bottom: (@Composable () -> Unit)? = null,
   actions: @Composable RowScope.() -> Unit = {}
 ) {
-  Box(
+  Column(
     Modifier
       .background(AppTheme.colors.background)
       .fillMaxWidth()
       .statusBarsPadding()
   ) {
-    Row(
+    Box(
       Modifier
         .fillMaxWidth()
-        .height(48.dp)
+        .height(rowHeight)
     ) {
-      if (onBack != null) {
-        Icon(
-          painterResource(R.drawable.ui_chevron_left),
-          null,
-          Modifier
-            .clickable(onClick = onBack)
-            .align(Alignment.CenterVertically)
-            .size(36.dp)
-            .padding(8.dp),
-          tint = AppTheme.colors.icon
-        )
+      Row(Modifier.fillMaxSize()) {
+        if (onBack != null) {
+          Icon(
+            painterResource(R.drawable.ui_chevron_left),
+            null,
+            Modifier
+              .clickable(onClick = onBack)
+              .align(Alignment.CenterVertically)
+              .size(36.dp)
+              .padding(8.dp),
+            tint = AppTheme.colors.icon
+          )
+        }
+        Spacer(Modifier.weight(1f))
+        actions()
       }
-      Spacer(Modifier.weight(1f))
-      actions()
+      Text(title, Modifier.align(Alignment.Center), color = AppTheme.colors.textPrimary)
     }
-    Text(title, Modifier.align(Alignment.Center), color = AppTheme.colors.textPrimary)
+    bottom?.invoke()
   }
 }
 

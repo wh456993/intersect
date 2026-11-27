@@ -34,6 +34,8 @@ import com.reimei.intersect.data.BackupPreview
 import com.reimei.intersect.data.BackupSection
 import com.reimei.intersect.data.BackupService
 import com.reimei.intersect.data.BackupStats
+import com.reimei.intersect.data.OutputPath
+import com.reimei.intersect.data.OutputPathSetting
 import com.reimei.intersect.data.RestoreMode
 import com.reimei.intersect.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +52,9 @@ import kotlinx.coroutines.withContext
  * 备份文件是**明文 `.json`**:没有口令、没有加密,用文本编辑器打开就能读。
  * 换机、排障都简单,代价是任何拿到文件的人也能读,所以页面上明确写着这一点。
  *
- * 落到哪里由用户自己在系统选择器里点 —— 不能写进应用私有目录,
+ * 落到哪里:导出直接写进当前保存目录 —— 在「设置 → 文件默认路径」里设过就是那个目录,
+ * 没设就是共享存储下的 Download,两种情况都不再弹选择器;只有默认位置此刻写不进去
+ * (空间不够 / 目录被删)才退回系统选择器 —— 都不能写进应用私有目录,
  * 否则卸载应用就把备份一起删了(见 [BackupDrafts] 与 [BackupFiles] 的说明)。
  */
 @Composable
@@ -69,6 +73,8 @@ fun BackupPage(
   var pending by remember { mutableStateOf<PendingRestore?>(null) }
   // 导出选择器:null 表示没开着;放着「导出哪一类」与它可选的条目
   var picker by remember { mutableStateOf<PickRequest?>(null) }
+  // 设了默认路径却写不进去(目录被删 / 权限被撤)时,本次退回选择器:标记一下,完成后如实说明
+  var fellBack by remember { mutableStateOf(false) }
 
   // 待写入的备份刻意不放 remember:选择器盖住应用期间组合可能被销毁重建,
   // 放 remember 里那份内容会消失,回调就只能默默什么都不写(见 BackupDrafts 的说明)。
@@ -119,11 +125,18 @@ fun BackupPage(
       }
       outcome.fold(
         onSuccess = { result ->
+          // 回退过一次就得说清楚:用户以为自己设的路径生效了,结果文件落在他当场选的地方
+          val where = if (fellBack) {
+            "默认位置写不进去,这次改由你选择位置:\n${result.name}"
+          } else {
+            "已保存到你选择的位置:\n${result.name}"
+          }
+          fellBack = false
           message = BackupMessage(
             title = "导出完成",
             body = result.counts.summary(),
             // 拆成独立行而不是拼成一整串:整串查不到翻译表,i18n 会静默失效
-            detail = "已保存到你选择的位置:\n${result.name}"
+            detail = where
           )
         },
         onFailure = { e ->
@@ -136,30 +149,61 @@ fun BackupPage(
   /**
    * 真正开始导出:[selectedIds] 为 null 表示整类导出(模型配置 / 软件备份),
    * 否则只打包选中的那个角色卡 / 会话。
+   *
+   * 设了默认路径([OutputPathSetting])就直接写进那个目录,不弹选择器;
+   * 没设过则写进默认的 Download;只有两个都写不进去,才走系统的「保存到」选择器。
    */
   fun startExport(section: BackupSection, selectedIds: Set<String>? = null) {
     if (busy != null) return
     busy = section
     scope.launch {
-      val outcome = runCatching {
+      // 先打包:它的内容两种落地方式都要用(直写 / 暂存给选择器)
+      val prepared = runCatching {
         withContext(Dispatchers.IO) {
-          // 打包 + 暂存都在选位置之前做完:选完位置之后可能连进程都不是原来那个了
-          BackupDrafts.stage(
-            context,
-            BackupService.prepare(context, section, selectedIds = selectedIds)
-          )
+          BackupService.prepare(context, section, selectedIds = selectedIds)
         }
       }
-      outcome.fold(
-        onSuccess = { staged ->
-          runCatching { exportLauncher.launch(staged.name) }.onFailure { e ->
+      val archive = prepared.getOrElse { e ->
+        busy = null
+        message = BackupMessage("导出失败", e.message ?: "未知错误")
+        return@launch
+      }
+
+      val target = withContext(Dispatchers.IO) { OutputPathSetting.current(context) }
+      if (target != null) {
+        val written = withContext(Dispatchers.IO) {
+          runCatching { OutputPath.write(target, archive.fileName, archive.content) }
+        }
+        if (written.isSuccess) {
+          // 写盘结束才放开按钮:中途放开再点一次会多写出一份
+          busy = null
+          message = BackupMessage(
+            title = "导出完成",
+            body = archive.counts.summary(),
+            detail = "已保存到默认路径:\n${written.getOrThrow().absolutePath}"
+          )
+          return@launch
+        }
+        // 目录在设定之后被删了 / 权限被撤 / 空间不够:退回选择器,别让这次导出白点
+        fellBack = true
+      }
+
+      // 暂存到磁盘再交给选择器:选择器占前台时进程可能被杀(见 [BackupDrafts])
+      val staged = runCatching {
+        withContext(Dispatchers.IO) { BackupDrafts.stage(context, archive) }
+      }
+      staged.fold(
+        onSuccess = { file ->
+          runCatching { exportLauncher.launch(file.name) }.onFailure { e ->
             BackupDrafts.clear(context)
+            fellBack = false
             busy = null
             message = BackupMessage("导出失败", e.message ?: "打不开文件选择器")
           }
         },
         onFailure = { e ->
           BackupDrafts.clear(context)
+          fellBack = false
           busy = null
           message = BackupMessage("导出失败", e.message ?: "未知错误")
         }
@@ -241,12 +285,29 @@ fun BackupPage(
         .navigationBarsPadding()
         .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
+      // 说明行:导出直接写进当前保存目录(设定过的 / 默认的 Download),不再弹选择器
       Text(
-        "备份文件是明文 .json,不加密,导出时由你选择保存位置。",
+        "备份文件是明文 .json,不加密。",
         Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         fontSize = 12.sp,
         color = AppTheme.colors.textSecondary
       )
+      Spacer(Modifier.height(2.dp))
+      Text(
+        "保存位置:",
+        Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        fontSize = 12.sp,
+        color = AppTheme.colors.textSecondary
+      )
+      // 路径是数据不翻译,单独一行给出来,用户一眼能看出会不会存到别处
+      OutputPathSetting.current(context)?.let { dir ->
+        Text(
+          dir.absolutePath,
+          Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+          fontSize = 11.sp,
+          color = AppTheme.colors.more
+        )
+      }
       Spacer(Modifier.height(10.dp))
 
       SectionCard(
@@ -294,6 +355,8 @@ fun BackupPage(
         icon = R.drawable.ui_backup_memory,
         summary = "会把 ${stats.characters} 个角色、${stats.chats} 个会话" +
           "(${stats.messages} 条消息)与 ${stats.apiKeys} 个模型配置一起打包。",
+        // 自己的名片不属于任何角色卡,单独说一句,否则用户不知道昵称与头像也在这份文件里
+        note = "还会带上你自己的头像、昵称、签名与在线状态。",
         busy = busy == BackupSection.Full,
         onExport = { startExport(BackupSection.Full) },
         onImport = { startImport() },
@@ -587,8 +650,11 @@ private fun RestoreDialog(
               RestoreMode.Replace -> "覆盖:本机多出来的配置会被清掉,只留备份里的模型配置"
             }
             BackupSection.Full -> when (mode) {
-              RestoreMode.Merge -> "合并:保留本机全部数据,只补充备份里多出来的角色、消息与配置"
-              RestoreMode.Replace -> "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换"
+              // 自己的名片只有一份,合并与覆盖都直接以备份为准 —— 这一点得写在用户点确认之前
+              RestoreMode.Merge -> "合并:保留本机全部数据,只补充备份里多出来的角色、消息与配置;" +
+                "你自己的头像、昵称、签名与在线状态会换成备份里的"
+              RestoreMode.Replace -> "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换;" +
+                "你自己的头像、昵称、签名与在线状态也会换成备份里的"
             }
           },
           fontSize = 12.sp,

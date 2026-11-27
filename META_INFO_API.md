@@ -165,8 +165,8 @@ val segment: String = meta.block()
 
 | 位置 | 怎么用 |
 |---|---|
-| 聊天 `system` | `ChatService.characterCard()`:设定卡(名称 / 性格 / 身份 / 世界观 / 背景)+ `MetaInfo.RULES`(系统元信息规则 + 状态名词对照表),再接 `MemoryInject.RULES` 与时间规则 —— 三段都是常量,前缀稳定 |
-| 聊天状态快照(第二条 `user`) | `ChatService.snapshotBlock(meta, memory)`:先 `meta.block()`(元信息块),再 `MemoryInject.block(...)`(记忆库摘要);总结轮时后段省略(总结块自己成条) |
+| 聊天 `system` | `ChatService.systemWithMemory()`:设定卡(`characterCard()`:角色设定 + 世界观)+ `BEHAVIOR_RULES` + `MetaInfo.RULES`(状态规则,不再带状态名词对照表)+ `MemoryInject.RULES` + `TimeRules.RULES_TEXT` —— 五段都是常量,前缀稳定 |
+| 聊天状态快照(第二条 `user`) | `ChatService.snapshotBlock(meta, memory)`:直接以 `meta.block()`(元信息块)开头,再接记忆库摘要与时间旁路块 |
 | 聊天调用链 | `MainViewModel.send()` 里 `SceneTime.applyTo(MetaInfoStore.load(...), friend.roleplayMode)` 后再交给 `ChatService.reply(..., meta)` —— **时间由时钟决定,不由手填** |
 | 总结请求 | `MemorySummarizer.userContent(rounds, meta)` 在原文末尾追加 `meta.block()`;`DEFAULT_TEMPLATE` 末尾接 `MetaInfo.SUMMARY_RULES`(怎么读元信息 + buff 词条由 AI 按剧情定 + 不许输出数值);`MemoryJobs.effectiveMeta()` 负责先套时钟再传进去 |
 

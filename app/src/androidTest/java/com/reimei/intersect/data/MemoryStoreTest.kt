@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
  * 角色唯一 ID 与记忆索引的存储测试(真机跑,org.json 与 SharedPreferences 都只有真机才有)。
  *
  * 这两样东西用户看不见,坏了也不会报错 —— 只会静默地"查不到是谁的记忆"。所以把三条底线
- * 钉在这里:号发出去不会重复也不会退回 0/1、号跟着角色记录(含备份)一起走、
+ * 钉在这里:号发出去不会重复也不会退回 0、号跟着角色记录(含备份)一起走、
  * 记忆索引(角色 UID / 用户 UID / 秒级落盘时间)落盘后能原样读回来。
  *
  * 每个用例前后都把用到的两份存储原文备份再还原,跑测试不会把设备上的数据搞乱。
@@ -59,16 +59,15 @@ class MemoryStoreTest {
   }
 
   @Test
-  fun newCharactersGetDistinctUidsFromTwo() {
-    // 连着发三个号:互不相同,而且都落在 2 之后(intersect 占 0、我占 1)
+  fun newCharactersGetDistinctUidsFromOne() {
+    // 连着发三个号:互不相同,而且都落在 1 之后(0 是「我」,不发给角色)
     val a = UidStore.nextUid(context)
     val b = UidStore.nextUid(context)
     val c = UidStore.nextUid(context)
     assertEquals(3, setOf(a, b, c).size)
-    assertTrue("号不能落在 0 / 1 上:$a", a >= UidStore.FIRST_FREE_UID)
-    assertTrue("号不能落在 0 / 1 上:$b", b >= UidStore.FIRST_FREE_UID)
-    assertTrue("号不能落在 0 / 1 上:$c", c >= UidStore.FIRST_FREE_UID)
-    assertNotEquals(UidStore.INTERSECT_UID, a)
+    assertTrue("号不能落在 0 上:$a", a >= UidStore.FIRST_FREE_UID)
+    assertTrue("号不能落在 0 上:$b", b >= UidStore.FIRST_FREE_UID)
+    assertTrue("号不能落在 0 上:$c", c >= UidStore.FIRST_FREE_UID)
     assertNotEquals(UidStore.ME_UID, a)
   }
 
@@ -82,7 +81,7 @@ class MemoryStoreTest {
 
   @Test
   fun dirtyCounterNeverIssuesReservedUids() {
-    // 计数器被写坏(0 / 1 都是被占用的号)时,也要从 2 开始发
+    // 计数器被写坏(0 是被占用的号)时,也要从 1 开始发
     context.getSharedPreferences("uid_store", Context.MODE_PRIVATE).edit()
       .putLong("next_uid", 0L).commit()
     val uid = UidStore.nextUid(context)
@@ -94,8 +93,6 @@ class MemoryStoreTest {
     // 号跟着角色记录走:存盘 → 读回还是同一个号(备份复用同一段 JSON,所以恢复到换机都不变)
     val withUid = friend.copy(uid = 42L)
     assertEquals(42L, userFromJson(userToJson(withUid))!!.uid)
-    // 内置角色不用落盘也永远是 0
-    assertEquals(UidStore.INTERSECT_UID, userFromJson(userToJson(DawnAssistant.assistant()))!!.uid)
     // 老数据没有 uid 字段:读回来是 null,交给上层补号
     assertNull(userFromJson(userToJson(friend))!!.uid)
   }

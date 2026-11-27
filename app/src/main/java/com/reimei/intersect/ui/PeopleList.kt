@@ -112,5 +112,17 @@ fun PeopleList(
         Divider(startIndent = 56.dp, color = AppTheme.colors.chatListDivider, thickness = 0.8f.dp)
       }
     }
+    if (contacts.isEmpty()) {
+      item {
+        Text(
+          "还没有角色,点右下角的 + 创建第一个",
+          Modifier
+            .fillMaxWidth()
+            .padding(14.dp, 20.dp),
+          fontSize = 13.sp,
+          color = AppTheme.colors.textSecondary
+        )
+      }
+    }
   }
 }

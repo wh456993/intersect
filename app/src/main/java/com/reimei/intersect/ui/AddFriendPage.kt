@@ -165,6 +165,8 @@ fun AddFriendPage(
         title = "角色信息 · ${mode.label}",
         onOpenIdentity = { page = DraftPage.Identity },
         onOpenMemory = {},                    // 记忆库要有聊天记录,草稿形态下这一行不可点
+        // 空间拓扑按角色 id 落盘,草稿里还没有这个 id:这一行显示「创建后可用」
+        onOpenSpaceManager = {},
         onOpenItemManager = { page = DraftPage.Items },
         onOpenWorldview = { page = DraftPage.Worldview },
         onOpenBackground = { page = DraftPage.Background },

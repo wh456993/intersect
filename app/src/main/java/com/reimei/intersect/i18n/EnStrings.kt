@@ -24,7 +24,12 @@ internal object EnStrings {
     "模型" to "Model",
     "备份失败" to "Backup failed",
     "请求体" to "Request body",
-    // ---- 导演模式面板 ----
+    // ---- 附件面板:指令帮助与场景 ----
+    "指令帮助" to "Command help",
+    "点任意一行,示例就填进输入框" to "Tap a row to put its example into the input box",
+    "语法" to "Syntax",
+    "场景" to "Scene",
+    // ---- 场景面板(原「导演模式」面板) ----
     "导演模式" to "Director mode",
     "时间" to "Time",
     "地点" to "Place",
@@ -58,6 +63,153 @@ internal object EnStrings {
     "本体代入" to "Self-insert Role-Play",
     "数据备份" to "Backup",
     "设置" to "Settings",
+    // ---- 设置页 / 其二级页 ----
+    "语言" to "Language",
+    "主题" to "Theme",
+    "权限" to "Permissions",
+    "文件默认路径" to "Default file path",
+    // ---- 文件默认路径页(导出直接写入该目录,不弹选择器) ----
+    "还没拿到「所有文件访问权限」,现在可能浏览不到全部文件夹。" to
+      "All-files access is not granted yet, so some folders may not be browsable.",
+    "去授权" to "Grant access",
+    "当前路径" to "Current path",
+    "默认" to "Default",
+    "Download(默认)" to "Download (default)",
+    "没有可写的文件夹" to "No writable folder",
+    "选择文件夹" to "Choose a folder",
+    "手动输入路径" to "Enter a path",
+    "清除设定" to "Clear",
+    "已保存到这个文件夹" to "Saved to this folder",
+    "已清除设定,导出会直接写进 Download" to
+      "Cleared; exports now go straight to Download",
+    "这个路径用不了" to "This path cannot be used",
+    "上一级" to "Up one level",
+    "读取中..." to "Reading...",
+    "读取不到这个文件夹,可能是权限不够" to
+      "Cannot read this folder; permissions are probably missing",
+    "这里没有子文件夹" to "No subfolders here",
+    "使用这个文件夹" to "Use this folder",
+    "要写完整的绝对路径,比如 /storage/emulated/0/Download/Intersect" to
+      "Enter a full absolute path, e.g. /storage/emulated/0/Download/Intersect",
+    "路径不能为空" to "The path cannot be empty",
+    "路径里有不合法的字符" to "The path contains an illegal character",
+    "要写完整的绝对路径,比如 /storage/emulated/0/Download" to
+      "Enter a full absolute path, e.g. /storage/emulated/0/Download",
+    "不能把整个存储根目录当成保存位置" to "The storage root itself cannot be the save folder",
+    "这个路径是一个文件,不是文件夹" to "That path is a file, not a folder",
+    "备份文件是明文 .json,不加密。" to "Backup files are plain .json and are not encrypted.",
+    "保存位置:" to "Save folder:",
+    "版本" to "Version",
+    "实验性功能" to "Experimental features",
+    "记忆修复" to "Memory repair",
+    "记忆修复:全量重建" to "Memory repair: full rebuild",
+    "记忆修复:选择角色" to "Memory repair: pick a character",
+    "选择角色" to "Pick a character",
+    "还没有任何角色。" to "There are no characters yet.",
+    "备份并重建" to "Back up and rebuild",
+    "重建中..." to "Rebuilding...",
+    "恢复" to "Restore",
+    // ---- 记忆修复弹窗(全量重建流水线) ----
+    "按现有聊天记录重建这个角色的大总结与微总结。请求只在你点下确认之后才会发出;" +
+      "聊天记录会发送给所选服务商,费用以服务商计费为准。" to
+      "Rebuilds this character's node and micro summaries from the existing chat log. " +
+      "No request is sent until you tap confirm; the chat log is sent to the provider you pick, " +
+      "and the provider bills you for it.",
+    "正在统计聊天记录与现有记忆..." to "Counting chat rounds and existing memories...",
+    "读取记忆现状失败:{0}" to "Could not read the current memory state: {0}",
+    "现状" to "Current state",
+    "对话 {0} 轮;记忆覆盖到第 {1} 轮(落后 {2} 轮);现有微总结 {3} 条、大总结 {4} 条;" +
+      "检测到脏大总结 {5} 条。" to
+      "{0} rounds of chat; memory covers up to round {1} ({2} rounds behind); " +
+      "{3} micro summaries and {4} node summaries; {5} dirty node summaries found.",
+    "没有找到这个角色的聊天记录,无法重建。" to "No chat log for this character, nothing to rebuild.",
+    "聊天记录里还没有可重建的轮次。" to "The chat log has no rebuildable rounds yet.",
+    "这次要做的事" to "What this run does",
+    "全量重建第 1-{0} 轮:微总结 {1} 次请求(每 {2} 轮一条)+ 大总结 {3} 次请求" +
+      "(每 {4} 条微总结一条),共 {5} 次。" to
+      "Rebuild rounds 1-{0}: {1} micro-summary requests (one per {2} rounds) plus " +
+      "{3} node-summary requests (one per {4} micro summaries) — {5} calls in total.",
+    "输入约 {0} token(估算,不含协议开销),输出上限 {1} token;" +
+      "超长原文按轮截断,与实时总结同一口径。" to
+      "About {0} input tokens (estimated, protocol overhead excluded) and an output ceiling of " +
+      "{1} tokens; oversized text is truncated per round, same rule as live summaries.",
+    "选模型与估价(输入按未命中缓存、输出按上限算)" to
+      "Pick a model and estimate (input counted as cache misses, output at the ceiling)",
+    "约 {0}" to "About {0}",
+    "还没有配置 API KEY,先去「我 → API KEY 管理」加一条。" to
+      "No API KEY configured yet — add one under Me → API KEY management.",
+    "代价与边界" to "Cost and limits",
+    "重建成功后会替换这个角色现有的全部微总结与大总结;滚动状态(好感 / 生命 / 饥饿 / 时间 / 地点)保持不变。" +
+      "重建前自动把现有记忆备份成文件(保留最近 {0} 份);中途任何一步失败都会中止,库里的记忆原样保留。" to
+      "A successful rebuild replaces every micro and node summary of this character; the rolling state " +
+      "(affinity / health / hunger / time / place) stays as it is. Existing memories are backed up to a " +
+      "file first (the latest {0} are kept); any failing step aborts the run and leaves the database untouched.",
+    "备份(可恢复)" to "Backups (restorable)",
+    "{0} · {1} 条微总结 / {2} 条大总结" to "{0} · {1} micro summaries / {2} node summaries",
+    "{0} · 文件读不出来" to "{0} · file unreadable",
+    "正在恢复备份..." to "Restoring the backup...",
+    "正在备份现有记忆..." to "Backing up the current memories...",
+    "已恢复 {0} 条微总结 + {1} 条大总结" to "Restored {0} micro summaries + {1} node summaries",
+    "已恢复 {0} 条微总结 + {1} 条大总结;恢复前的记忆已存为 {2}" to
+      "Restored {0} micro summaries + {1} node summaries; the pre-restore memories were saved as {2}",
+    "恢复失败:写库出错,记忆未改动" to "Restore failed: the database write errored and memories are unchanged",
+    "正在总结记忆,先等它结束再恢复(记忆未改动)" to
+      "A summary is still running; restore once it finishes (memories unchanged)",
+    "要恢复这份备份吗" to "Restore this backup?",
+    "恢复会把当前记忆整个换成这份备份(微总结 ×{0} / 大总结 ×{1} / 滚动状态)。" +
+      "恢复前会先把当前记忆另存一份备份,点错了还能再恢复回来。" to
+      "Restoring replaces the current memories with this backup ({0} micro summaries, {1} node summaries, " +
+      "and the rolling state). The current memories are backed up first, so a wrong tap can be undone.",
+    "恢复这份备份" to "Restore this backup",
+    "微总结 第 {0}-{1} 轮" to "Micro summary, rounds {0}-{1}",
+    "大总结 第 {0}-{1} 轮" to "Node summary, rounds {0}-{1}",
+    "{0}({1}/{2})" to "{0} ({1}/{2})",
+    "已重建 {0} 条微总结 + {1} 条大总结(调用 {2} 次,用量 {3} + {4} token)。备份:{5}" to
+      "Rebuilt {0} micro summaries + {1} node summaries ({2} calls, {3} + {4} tokens). Backup: {5}",
+    "重建失败:{0}" to "Rebuild failed: {0}",
+    "进度条只是示意:修复要发几十次请求,真实进度看上面的计数,长会话可能要几分钟。" to
+      "The progress bar is only an indication: a repair sends dozens of requests, so read the counter " +
+      "above for real progress. Long chats can take several minutes.",
+    // ---- 记忆修复:失败与拒绝的文案(数据层只给种类,句子在这里拼) ----
+    "已有总结在跑,记忆修复没有开始(记忆未改动);等它结束再点一次" to
+      "A summary is already running, so the memory repair did not start (memories unchanged); " +
+      "tap again once it finishes",
+    "备份失败,未开始重建:{0}(记忆未改动)" to
+      "Backup failed, the rebuild did not start: {0} (memories unchanged)",
+    "备份写盘失败,未开始重建:{0}(记忆未改动)" to
+      "Could not write the backup file, the rebuild did not start: {0} (memories unchanged)",
+    "重建期间聊天记录变了(新增 / 删除 / 回滚),已中止,记忆未改动" to
+      "The chat log changed during the rebuild (added / deleted / rolled back); aborted, memories unchanged",
+    "第 {0}-{1} 轮重建失败:{2};已中止,记忆未改动" to
+      "Rebuilding rounds {0}-{1} failed: {2}; aborted, memories unchanged",
+    "第 {0}-{1} 轮返回的正文不可用(清洗后汉字不足 {2} 个),已中止,记忆未改动" to
+      "The text returned for rounds {0}-{1} is unusable (fewer than {2} Chinese characters left " +
+      "after cleanup); aborted, memories unchanged",
+    "第 {0}-{1} 轮的大总结失败:{2};已中止,记忆未改动" to
+      "The node summary for rounds {0}-{1} failed: {2}; aborted, memories unchanged",
+    "第 {0}-{1} 轮的大总结不可用(清洗后汉字不足 {2} 个),已中止,记忆未改动" to
+      "The node summary for rounds {0}-{1} is unusable (fewer than {2} Chinese characters left " +
+      "after cleanup); aborted, memories unchanged",
+    "写库失败,记忆未改动:{0}" to "Writing the database failed, memories unchanged: {0}",
+    "没有可重建的内容" to "There is nothing to rebuild",
+    "API KEY、模型名或接口地址无效" to "The API KEY, model name or endpoint is invalid",
+    "仅支持 HTTPS,以保护 API KEY 和聊天记录不被明文泄露" to
+      "Only HTTPS is supported, so the API KEY and chat log are never sent in plain text",
+    "模型返回不完整或不是约定的 JSON,已作废" to
+      "The model returned an incomplete or unexpected JSON payload; discarded",
+    "分析中..." to "Analyzing...",
+    "落后 {0} 轮 · 脏 {1} 条" to "{0} rounds behind · {1} dirty",
+    "脏大总结 {0} 条" to "{0} dirty node summaries",
+    "落后 {0} 轮" to "{0} rounds behind",
+    "已同步 · 共 {0} 轮" to "In sync · {0} rounds",
+    "动态触卡" to "Dynamic touch cards",
+    "表情包" to "Stickers",
+    "人物管理器" to "Character manager",
+    "调试模式" to "Debug mode",
+    "日志管理" to "Log management",
+    "反馈" to "Feedback",
+    "日志报告" to "Log report",
+    "待开发" to "Coming soon",
     "后台常驻" to "Keep running in background",
     "无法读取这张图片,请换一张试试" to "Could not read this image, try another one",
     "昵称" to "Nickname",
@@ -97,6 +249,8 @@ internal object EnStrings {
     "开机或被清理后台后能自动恢复" to "Recover automatically after a reboot or being killed",
     "信息通知" to "Notifications",
     "收到新消息时及时提醒" to "Get notified as soon as new messages arrive",
+    "未开启" to "Off",
+    "已设置" to "Set",
     "应用通知管理" to "App notification settings",
     "千问 Qwen" to "Qwen",
     "小米 MiMo" to "Xiaomi MiMo",
@@ -139,7 +293,6 @@ internal object EnStrings {
       "This API KEY's endpoint is invalid; it must start with http:// or https://",
     "这条 API KEY 没有填 KEY" to "This API KEY has no key",
     "没有可以发送的内容" to "Nothing to send",
-    "欢迎加入 intersect" to "Welcome to intersect",
     "未设置模型" to "No model set",
     "intersect日志" to "intersect log",
     "没有可写的外部目录" to "No writable external directory",
@@ -254,10 +407,16 @@ internal object EnStrings {
     "软件备份" to "Full backup",
     "把本机全部数据打成一份,换机时用" to
       "Pack all data on this device into one file, for moving to a new phone",
-    "合并:保留本机全部数据,只补充备份里多出来的角色、消息与配置" to
-      "Merge: keep all data on this device and only add the extra characters, messages and settings from the backup",
-    "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换" to
-      "Replace: characters, chat history (including memory) and model settings on this device are replaced by the backup",
+    "还会带上你自己的头像、昵称、签名与在线状态。" to
+      "It also carries your own avatar, name, signature and status.",
+    "你的个人资料" to "your profile",
+    "个人资料已恢复" to "Profile restored",
+    "合并:保留本机全部数据,只补充备份里多出来的角色、消息与配置;你自己的头像、昵称、签名与在线状态会换成备份里的" to
+      "Merge: keep all data on this device and only add the extra characters, messages and settings from the backup; " +
+      "your own avatar, name, signature and status are replaced by the backup",
+    "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换;你自己的头像、昵称、签名与在线状态也会换成备份里的" to
+      "Replace: characters, chat history (including memory) and model settings on this device are replaced by the backup; " +
+      "your own avatar, name, signature and status are replaced too",
     "备份与恢复所有模型设置,包括 API 密钥和参数" to
       "Back up and restore every model setting, including the API key and parameters",
     "合并:保留本机已有角色,补充备份里多出来的;同 id 的角色以备份为准" to
@@ -392,6 +551,21 @@ internal object EnStrings {
     "自定义" to "Custom",
     "内置模板" to "Built-in template",
     "物品管理器" to "Inventory",
+    // ---- 空间管理器页 ----
+    "当前地点" to "Current place",
+    "还没有设定" to "Not set",
+    "还没有登记空间" to "No spaces registered yet",
+    "对话里用 <*地点名> 改地点时会自动登记,也可以在这里先建好" to
+      "Using <*place> in a chat registers it automatically; you can also create one here first",
+    "添加空间" to "Add space",
+    "随行" to "Party",
+    "描述" to "Description",
+    "可留空,记一句这个空间的样子" to "Optional — one line about what this place looks like",
+    "删除这个空间?" to "Delete this space?",
+    "已有同名空间" to "A space with this name already exists",
+    "只把它从清单里移除,当前地点不会跟着改;要换地点点清单里的另一行。" to
+      "This only removes it from the list; the current place stays as is. Tap another row to move there.",
+    "地点清单 · 设为当前地点 · 随行人数" to "Place list · set current place · follower count",
     "时间管理器" to "Time manager",
     "世界观" to "Worldview",
     "背景" to "Background",
@@ -540,7 +714,7 @@ internal object EnStrings {
     "可留空,补充这件物品的说明" to "Optional, describe this item",
 
     // ---- 记忆库 / 开发者控制台(补充) ----
-    "intersect 模式" to "Intersect mode",
+    "控制台角色模式" to "Console character mode",
     "模式" to "Mode",
     "本次请求体" to "This request",
     "报文不是合法的 JSON 对象" to "The payload is not a valid JSON object",
@@ -557,6 +731,12 @@ internal object EnStrings {
       "tap Save below to keep the changes.",
     // ---- 开发者控制台的请求配置(模型 / 深度思考 / 联网搜索) ----
     "深度思考" to "Deep thinking",
+    "收起深度思考" to "Hide deep thinking",
+    "自动折叠" to "Auto-collapse",
+    "不显示思考" to "Hide thinking",
+    "深度思考:开" to "Deep thinking: On",
+    "深度思考:关" to "Deep thinking: Off",
+    "深度思考:不支持" to "Deep thinking: N/A",
     "联网搜索" to "Web search",
     "{0}:开" to "{0}: On",
     "{0}:关" to "{0}: Off",
@@ -570,6 +750,60 @@ internal object EnStrings {
     "这条消息已经不在了。" to "This message is no longer here.",
     "本轮总结期间删过消息或回滚过,结果已作废" to
       "Messages were deleted or rolled back during this summary, so the result was discarded",
+    // ---- 阻塞式记忆总结(模块四)与世界状态(模块二) ----
+    "【正在固化记忆,请稍候...】" to "[Solidifying memories, please wait...]",
+    "记忆固化失败" to "Failed to solidify memories",
+    "重试" to "Retry",
+    "强制跳过" to "Force skip",
+    "重试会再请求一次总结;强制跳过会把这一段当作已总结,不再拦你。" to
+      "Retry sends the summary request again; Force skip marks this range as summarized and stops blocking you.",
+    "要回退时间吗" to "Roll the time back?",
+    "回退" to "Roll back",
+    "不用" to "No need",
+    "时间已回退到上一轮对话" to "Time rolled back to the previous round",
+    // 记忆流水线抛出的原因(会直接显示在失败弹窗里)
+    "没有可用的 API KEY,无法固化记忆" to "No usable API KEY, cannot solidify memories",
+    "上一次总结还没结束,请稍后重试" to "The previous summary is still running; try again in a moment",
+    "总结请求失败" to "The summary request failed",
+    "总结失败" to "Summary failed",
+    "总结结果已作废:这段时间的消息被删过,或这一段已经总结过" to
+      "The summary result was discarded: messages were deleted, or this range was already summarized",
+    // ---- 前置模型设置页(P1) ----
+    "前置模型" to "Pre-model",
+    "什么是前置模型?" to "What is the pre-model?",
+    "每轮分析:每次主模型请求前运行,会产生额外请求。" to "Every round: runs before the main model request and makes an additional API call.",
+    "前置结果经程序校验后用于本轮聊天;请求或解析失败时继续主聊天。" to "The result is validated for this turn; chat continues if the request or parsing fails.",
+    // ---- 数值→词表(中文词同时是注入模型用的那一套,这里只翻界面这一侧) ----
+    // 顶栏那行现在已经只留好感度,这些词暂时没有界面在用;表留着是因为注入侧仍在用同一套中文词,
+    // 以后要在界面上显示时不必再补一遍(EnStringsPatternsTest 也仍然钉着它们)。
+    "已逝" to "Gone",
+    "濒死" to "Near death",
+    "濒危" to "Critical",
+    "重伤" to "Badly hurt",
+    "轻伤" to "Lightly hurt",
+    "康健" to "Healthy",
+    "饱足" to "Full",
+    "微饿" to "A bit hungry",
+    "饥饿" to "Hungry",
+    "极度饥饿" to "Starving",
+    "未知之地" to "Unknown place",
+    // 顶栏最左侧的好感度,带变量:模板按整串登记,替换在 t() 里做
+    "好感 {0}" to "Affinity {0}",
+    // 前置模型的「关闭」档必须与用量页的「关闭」按钮区分:同一个中文 key 只能翻一个意思
+    "关闭(默认)" to "Off (default)",
+    "智能触发" to "Smart trigger",
+    "每轮分析" to "Analyze every round",
+    "触发间隔" to "Trigger interval",
+    "跟随会话" to "Follow the chat",
+    "关闭:不跑前置模型,一次请求都不发。" to "Off: the pre-model never runs and sends no request.",
+    "智能触发:每隔若干轮跑一次,间隔在下面选。" to
+      "Smart trigger: runs once every few rounds; pick the interval below.",
+    "每轮分析:每条回复落地后都跑一次,最贵也最细。" to
+      "Every round: runs after each reply lands; finest and most expensive.",
+    "它只给出状态提案,正式状态要经过程序校验才会写入;失败或超时都不影响主聊天。" to
+      "It only proposes state; official state is written only after program checks. " +
+      "A failure or timeout never affects the main chat.",
+    "没有可用的 API KEY 时不会运行。" to "It does not run when no API KEY is available.",
   )
   /**
    * 一行场景变更:`<旧值变更新值>`。两侧是日期/地点/天气原文(用户内容,不翻),
@@ -586,9 +820,11 @@ internal object EnStrings {
   /**
    * 由变量拼出来的句子。
    *
-   * 顺序有讲究:更具体的规则放前面(如「${DawnAssistant.NAME}是系统内置角色...」要在通用规则之前)。
+   * 顺序有讲究:更具体的规则放前面(如「内置角色不能删除」这类句子要在通用规则之前)。
    */
   val patterns: List<Pair<Regex, (MatchResult) -> String>> = listOf(
+    // 前置模型的触发间隔:只有「每 N 轮」这五个字,走通用规则
+    Regex("每 (\\d+) 轮") to { m -> "Every ${m.g(1)} rounds" },
     // Activation
     Regex("还有 (.+?) 项未开启") to { m -> "Still ${m.g(1)} not enabled" },
     Regex("接口返回了空响应\\(HTTP (.+?)\\)") to { m -> "The endpoint returned an empty response (HTTP ${m.g(1)})" },
@@ -682,6 +918,15 @@ internal object EnStrings {
     Regex("已保存到你选择的位置:\n(.+)", RegexOption.DOT_MATCHES_ALL) to { m ->
       "Saved to the location you chose:\n${m.g(1)}"
     },
+    // 设了文件默认路径之后的两种落点提示:写进了默认目录 / 默认目录写不进去而回退到选择器
+    Regex("已保存到默认路径:\n(.+)", RegexOption.DOT_MATCHES_ALL) to { m ->
+      "Saved to the default folder:\n${m.g(1)}"
+    },
+    Regex("默认位置写不进去,这次改由你选择位置:\n(.+)", RegexOption.DOT_MATCHES_ALL) to { m ->
+      "Could not write to the default folder, so this file goes where you choose:\n${m.g(1)}"
+    },
+    Regex("无法创建这个文件夹:(.+)") to { m -> "Cannot create this folder: ${m.g(1)}" },
+    Regex("这个文件夹不可写:(.+)") to { m -> "This folder is not writable: ${m.g(1)}" },
     Regex("(.+?)完成\n(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "${m.g(1)} complete\n${m.g(2)}" },
 
     // 请求 / 响应
@@ -705,7 +950,6 @@ internal object EnStrings {
     },
     Regex("找到 (.+?) 条记录") to { m -> "${m.g(1)} records found" },
     Regex("没有找到包含「(.*?)」的记录") to { m -> "No records containing “${m.g(1)}”" },
-    Regex("(.+?)是系统内置角色,不能删除") to { m -> "${m.g(1)} is a built-in character and cannot be deleted" },
     Regex("已选择 (.+?) 条") to { m -> "${m.g(1)} selected" },
     Regex("选中的 (.+?) 条消息将被删除,且无法恢复。") to { m ->
       "The ${m.g(1)} selected messages will be deleted and cannot be recovered."
@@ -732,6 +976,8 @@ internal object EnStrings {
     Regex("已登记 (.+?) 件 · 对话提到名称时自动补充简介") to { m ->
       "${m.g(1)} items registered · descriptions are filled in when mentioned"
     },
+    // 空间管理器行内的随行人数:「N 人」由 $followers 拼出来,只能走规则反查
+    Regex("(\\d+) 人") to { m -> "${m.g(1)} people" },
     Regex("已用 (.+?) / (.+?) 字符") to { m -> "Using ${m.g(1)} / ${m.g(2)} characters" },
     Regex("已复制 (.+?) 行到剪贴板") to { m -> "Copied ${m.g(1)} lines to the clipboard" },
     Regex("已保存:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Saved: ${m.g(1)}" },
@@ -784,5 +1030,10 @@ internal object EnStrings {
     Regex("角色信息 · (.+)") to { m -> "Character info · ${inner(m.g(1))}" },
     Regex("没有改场景:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Scene not changed: ${inner(m.g(1))}" },
     Regex("没有改时钟:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Clock not changed: ${inner(m.g(1))}" },
+    // 模块一 / 模块四的新文案(带变量的两句)
+    Regex("你已经离开 (.+?) 分钟。把时间拨回上一轮对话的时刻吗\\?") to { m ->
+      "You have been away for ${m.g(1)} minutes. Roll the time back to the previous round?"
+    },
+    Regex("\\[导演模式:(.+?)\\]") to { m -> "[Director: ${inner(m.g(1))}]" },
   )
 }

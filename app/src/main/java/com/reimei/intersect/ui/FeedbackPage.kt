@@ -38,9 +38,9 @@ import kotlinx.coroutines.withContext
  * 流程只有两步:
  * 1. 点「一键生成日志报告」—— 把设备信息、黑匣子日志([BugLog])和下面这框吐槽
  *    打包成 `Intersect_BugReport_时间.txt`;
- * 2. 点「通过 QQ 发送」—— 走系统分享面板([BugReport.shareIntent]),在里面选 QQ 发给开发者。
+ * 2. 点「发送」—— 走系统分享面板([BugReport.shareIntent]),把文件交给用户选的应用。
  *
- * 为什么走系统分享而不是直接拉起 QQ:各家 ROM 上 QQ 的分享入口不一样(QQ / QQ 轻聊 / TIM),
+ * 为什么走系统分享而不是直接拉起某个聊天应用:各家的包名不一样,
  * 硬编码包名会有「这台机器上没有这个包」的崩溃;系统面板既能兜住这些差异,
  * 也不会要求应用去申请「查询已安装应用」这类权限。
  */
@@ -93,7 +93,6 @@ fun FeedbackPage(modifier: Modifier = Modifier, onBack: () -> Unit) {
   fun share(file: File) {
     try {
       context.startActivity(BugReport.shareIntent(context, file))
-      notice = "已打开分享面板:在里面选 QQ 发给开发者"
     } catch (e: ActivityNotFoundException) {
       notice = "这台设备上没有可以接收文件的应用"
     } catch (e: Exception) {
@@ -114,18 +113,6 @@ fun FeedbackPage(modifier: Modifier = Modifier, onBack: () -> Unit) {
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
-      Card {
-        Text(
-          "遇到闪退、总结不生成、报文不对时,先在上面写两句当时在做什么," +
-            "然后点「一键生成日志报告」,再点「通过 QQ 发送」把文件发给开发者。",
-          Modifier.padding(14.dp),
-          fontSize = 12.sp,
-          lineHeight = 18.sp,
-          color = AppTheme.colors.textSecondary
-        )
-      }
-
-      Spacer(Modifier.height(12.dp))
       Text(
         "吐槽 / 问题描述",
         Modifier.padding(start = 4.dp, bottom = 6.dp),
@@ -167,7 +154,7 @@ fun FeedbackPage(modifier: Modifier = Modifier, onBack: () -> Unit) {
       }
       Spacer(Modifier.height(10.dp))
       ActionButton(
-        text = "通过 QQ 发送",
+        text = "发送",
         icon = R.drawable.ui_send_arrow,
         enabled = !busy && report != null,
         filled = true

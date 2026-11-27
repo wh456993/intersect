@@ -36,7 +36,7 @@ class ChatServiceMemoryPayloadTest {
     MemorySnapshot(nodeSummary = node, microSummaries = micros)
 
   @Test
-  fun `第一条是 system 且带着记忆使用规则`() {
+  fun `第一条是 system 且带着记忆规则`() {
     val messages = ChatService.messages(friend, rounds(1) + me("现在呢"), items, snapshot())
     assertEquals("system", messages.first().role)
     assertTrue(messages.first().content.contains("名称:小明"))
@@ -58,7 +58,7 @@ class ChatServiceMemoryPayloadTest {
     val snapshotMessage = messages[1]
     assertEquals("user", snapshotMessage.role)
     val content = snapshotMessage.content
-    assertTrue(content.startsWith(ChatService.SNAPSHOT_HEADER))
+    assertTrue(content.startsWith(MetaInfo.HEADER))
     assertTrue(content.contains(ChatService.MEMORY_SECTION))
     assertTrue(content.contains(ChatService.NODE_SECTION))
     assertTrue(content.contains(ChatService.MICRO_SECTION))
@@ -75,7 +75,7 @@ class ChatServiceMemoryPayloadTest {
   @Test
   fun `没有记忆时快照里只有元信息, 但 system 仍带规则`() {
     val messages = ChatService.messages(friend, rounds(2) + me("在吗"), items, MemorySnapshot())
-    assertEquals(1, messages.count { it.content.startsWith(ChatService.SNAPSHOT_HEADER) })
+    assertEquals(1, messages.count { it.content.startsWith(MetaInfo.HEADER) })
     assertTrue(messages.count { it.content.contains(MetaInfo.HEADER) } >= 1)
     assertTrue(messages.none { it.content.contains(ChatService.MEMORY_SECTION) })
     assertTrue(messages.first().content.contains(MemoryInject.RULES))

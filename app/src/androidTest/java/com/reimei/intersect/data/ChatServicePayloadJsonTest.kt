@@ -70,7 +70,7 @@ class ChatServicePayloadJsonTest {
     val system = messages.getJSONObject(0).getString("content")
     assertTrue(system.contains(ChatService.CARD_INTRO))
     assertTrue(system.contains(MetaInfo.RULES))
-    assertFalse("system 里不该有状态快照标注", system.contains(ChatService.SNAPSHOT_HEADER))
+    assertFalse("system 里不该有状态块", system.contains(MetaInfo.HEADER))
     assertFalse("system 里不该有元信息", system.contains("黄昏"))
     assertFalse("system 里不该有地点", system.contains("镇口酒馆"))
     assertFalse("system 里不该有记忆正文", system.contains("两人一路走到镇口"))
@@ -80,7 +80,7 @@ class ChatServicePayloadJsonTest {
 
     // 状态快照:首行固定标注,记忆只在这里出现
     val snapshot = messages.getJSONObject(1).getString("content")
-    assertTrue(snapshot.startsWith(ChatService.SNAPSHOT_HEADER))
+    assertTrue(snapshot.startsWith(MetaInfo.HEADER))
     assertTrue(snapshot.contains(MetaInfo.HEADER))
     assertTrue(snapshot.contains(ChatService.NODE_SECTION))
     assertTrue(snapshot.contains(ChatService.MICRO_SECTION))

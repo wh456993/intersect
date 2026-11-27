@@ -93,6 +93,26 @@ fun SessionList(viewModel: MainViewModel = viewModel()) {
 
 @Composable
 fun SessionList(chats: List<Chat>) {
+  if (chats.isEmpty()) {
+    // 应用不自带默认角色:全新安装时这里就是空的,给一句从哪里开始的指引
+    Box(
+      Modifier
+        .background(AppTheme.colors.background)
+        .fillMaxSize(),
+      contentAlignment = Alignment.Center
+    ) {
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("还没有聊天", fontSize = 16.sp, color = AppTheme.colors.textPrimary)
+        Text(
+          "去「通讯录」添加一个角色开始对话",
+          Modifier.padding(top = 6.dp),
+          fontSize = 13.sp,
+          color = AppTheme.colors.textSecondary
+        )
+      }
+    }
+    return
+  }
   LazyColumn(
     Modifier
       .background(AppTheme.colors.listItem)

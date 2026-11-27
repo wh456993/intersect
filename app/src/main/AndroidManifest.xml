@@ -40,7 +40,7 @@
             android:name=".service.KeepAliveService"
             android:exported="false" />
 
-        <!-- 测试反馈:把生成的日志报告交给系统分享面板(用户在里面选 QQ 发送)。
+        <!-- 测试反馈:把生成的日志报告交给系统分享面板。
              authority 跟着 applicationId 走,beta 包会自动是 ...intersect.beta.fileprovider,
              两个包同时装着也不会撞。 -->
         <provider

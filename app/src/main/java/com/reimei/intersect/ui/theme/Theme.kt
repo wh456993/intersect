@@ -27,6 +27,9 @@ private val LightColorPalette = AppColors(
   onBadge = white,
   bubbleMe = bubbleSurface,
   bubbleOthers = white,
+  systemBubble = systemSurface,
+  systemBubbleBorder = systemBorder,
+  systemText = systemText,
   textFieldBackground = white,
   more = iconIdle,
   fab = accent,
@@ -53,6 +56,9 @@ private val DarkColorPalette = AppColors(
   onBadge = inkPrimary,
   bubbleMe = bubbleSurfaceNight,
   bubbleOthers = night4,
+  systemBubble = systemSurfaceNight,
+  systemBubbleBorder = systemBorderNight,
+  systemText = systemTextNight,
   textFieldBackground = night3,
   more = iconIdleNight,
   fab = accentNight,
@@ -110,6 +116,12 @@ class AppColors(
   val onBadge: Color,
   val bubbleMe: Color,
   val bubbleOthers: Color,
+  /** 系统输出(角色卡「背景」)的淡蓝小框底色。 */
+  val systemBubble: Color,
+  /** 系统输出小框的边框(与底色同色,不透明度更高一档)。 */
+  val systemBubbleBorder: Color,
+  /** 系统输出的字色。 */
+  val systemText: Color,
   val textFieldBackground: Color,
   val more: Color,
   val fab: Color,

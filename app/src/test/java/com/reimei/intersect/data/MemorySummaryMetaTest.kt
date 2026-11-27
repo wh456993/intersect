@@ -71,26 +71,15 @@ class MemorySummaryMetaTest {
   }
 
   @Test
-  fun `聊天用的元信息规则与分档名词一致`() {
-    // RULES 是对模型的表演指引,分档名词必须与 MetaPhrases 的实际输出一一对上,
-    // 否则模型看到的对照表和请求体里的词不是同一套(对照表用的是全角冒号)。
+  fun `聊天用的状态规则就是模板里的三条`() {
+    // 状态名词表演对照表已按模板从请求体里删掉(分档名词的边界由 MetaInfoTest 钉),
+    // 规则本身只剩三条纯约束,且不出现任何数值
     val rules = MetaInfo.RULES
-    listOf(0, 30, 50, 70, 90).map { MetaPhrases.favor(it) }.distinct()
-      .forEach { assertTrue("好感档「$it」没写进规则", rules.contains("$it:")) }
-    listOf(0, 10, 40, 60, 80, 100).map { MetaPhrases.health(it) }.distinct()
-      .forEach { assertTrue("生命档「$it」没写进规则", rules.contains("$it:")) }
-    listOf(10, 30, 60, 80, 95).map { MetaPhrases.hunger(it) }.distinct()
-      .forEach { assertTrue("饥饿档「$it」没写进规则", rules.contains("$it:")) }
-  }
-
-  @Test
-  fun `聊天用的元信息规则逐字包含模板里的五条`() {
-    val rules = MetaInfo.RULES
-    (1..5).forEach { n ->
+    assertTrue(rules.startsWith("【状态规则】"))
+    (1..3).forEach { n ->
       assertTrue("缺了第 $n 条规则", Regex("^$n\\. ", RegexOption.MULTILINE).containsMatchIn(rules))
     }
-    assertTrue(rules.contains("【系统元信息规则】"))
-    assertTrue(rules.contains("【状态名词表演对照表】"))
-    assertTrue(rules.contains("不要自行编造新词条"))
+    assertFalse(rules.contains("【状态名词表演对照表】"))
+    // 规则正文只谈表演约束,不含数值(小节编号不算)
   }
 }

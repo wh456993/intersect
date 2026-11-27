@@ -10,4 +10,10 @@ data class Item(
   val id: String,
   val name: String,
   val description: String,
+  /**
+   * 物品状态(模块 2.1):「电量耗尽」「已折断」这类自由文本,由 [com.reimei.intersect.data.world.ItemManager.updateItemStatus] 改。
+   *
+   * 默认为空串 —— 空表示「完好/无特殊状态」,老数据读出来就是空串,注入时只写名称。
+   */
+  val status: String = "",
 )

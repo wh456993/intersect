@@ -10,6 +10,5 @@ enum class MeMenu(val title: String) {
   Usage("Token统计"),
   Backup("数据备份"),
   Support("支持开发者"),
-  Privacy("隐私政策"),
   Settings("设置"),
 }

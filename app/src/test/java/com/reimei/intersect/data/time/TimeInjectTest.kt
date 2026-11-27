@@ -30,7 +30,7 @@ class TimeInjectTest {
     val block = TimeInject.rulesBlock()
     assertEquals(InjectSegment.RULES, block.segment)
     assertEquals(TimeRules.RULES_TEXT, block.text)
-    assertTrue("规则块必须以 [时间规则] 开头", block.text.startsWith(TimeInject.RULES_HEADER))
+    assertTrue("规则块必须以【时间规则】开头", block.text.startsWith(TimeInject.RULES_HEADER))
     // 不含动态时间:没有精确时刻、没有日期、没有「N 点」这类报时
     assertFalse("规则块不许含 HH:mm", Regex("[0-9]{1,2}\\s*[::]\\s*[0-9]{2}").containsMatchIn(block.text))
     assertFalse("规则块不许含日期", Regex("[0-9]{4}\\s*年").containsMatchIn(block.text))

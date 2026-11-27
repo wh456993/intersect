@@ -21,6 +21,22 @@ class ClockSessionTest {
   ): ClockSession = ClockSession(ledger = ledger, logger = logger, clock = { at })
 
   @Test
+  fun `内存预演跨日后时间计划采用预演补丁且不修改原账本`() {
+    val baseline = ClockLedger(state = ClockState(exactTime = 23 * 60 + 50, rate = 2.0))
+    val preview = session(baseline)
+    assertTrue(preview.applyCommand(DirectorCommand.Advance(10)).applied)
+    assertEquals(10, preview.state.exactTime)
+    assertEquals(1, preview.state.dateAnchor)
+    assertEquals(23 * 60 + 50, baseline.state.exactTime)
+    val plan = TimeRounds.planForChat(preview.state, logger = logger)
+    assertEquals(RoundType.DIRECTOR_EVENT, plan.roundType)
+    assertTrue(plan.contains(InjectSegment.DIRECTOR_EVENT))
+    val committed = session(baseline)
+    assertTrue(committed.applyCommand(DirectorCommand.Advance(10)).applied)
+    assertEquals(preview.state, committed.state)
+  }
+
+  @Test
   fun `结构化指令改时钟并留事务与快照`() {
     val s = session()
     val outcome = s.command("/time align 黄昏", atRound = 7)

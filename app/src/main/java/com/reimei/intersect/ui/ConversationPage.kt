@@ -14,6 +14,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,9 +34,11 @@ import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Scaffold
 import com.reimei.intersect.i18n.Text
+import com.reimei.intersect.i18n.t
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -62,16 +66,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.reimei.intersect.R
 import com.reimei.intersect.MainViewModel
 import com.reimei.intersect.data.Chat
 import com.reimei.intersect.data.DevMode
+import com.reimei.intersect.data.ThinkingSetting
+import com.reimei.intersect.data.ThinkingToggle
+import com.reimei.intersect.data.memory.SummaryState
 import com.reimei.intersect.data.Msg
+import com.reimei.intersect.data.RoleplayMode
 import com.reimei.intersect.data.User
 import com.reimei.intersect.data.time.SceneDraft
 import com.reimei.intersect.ui.theme.AppTheme
 import androidx.compose.ui.unit.IntOffset
+import android.widget.Toast
 
 /**
  * 消息让位动画的规格。
@@ -82,6 +93,24 @@ private val ItemPlacementSpec = spring<IntOffset>(
   dampingRatio = Spring.DampingRatioNoBouncy,
   stiffness = Spring.StiffnessMediumLow
 )
+
+/**
+ * 附件面板里「深度思考」那一格的文案:**未翻译的中文原文**(渲染层会过翻译表),
+ * 支持就写当前状态,不支持就直说 —— 点了没反应比写「不支持」更让人迷惑。
+ */
+private fun thinkingLabel(on: Boolean, supported: Boolean): String = when {
+  !supported -> "深度思考:不支持"
+  on -> "深度思考:开"
+  else -> "深度思考:关"
+}
+
+/**
+ * 附件面板停在哪一页。
+ *
+ * 用一个枚举而不是几个互斥的布尔:面板同一时刻只能停在一页上,关闭时回到 [Root],
+ * 回到入口页只有一种写法,不会出现「两个二级页同时为 true」的死结。
+ */
+private enum class SheetPage { Root, Help, Scene, Memory }
 
 @Composable
 fun ConversationPage(
@@ -95,22 +124,45 @@ fun ConversationPage(
   val context = LocalContext.current
   val clipboard = LocalClipboardManager.current
 
-  // 开发者模式:关着的时候这个页面上看不到任何存储层的东西
+  // 调试模式:唯一的调试总闸(设置 → 开发者 → 调试模式)。它关着的时候这个页面上
+  // 看不到任何存储层的东西 ——「全部显示」与「调试记录」都归它管。
+  //
+  // 「全部显示」(每条 AI 回复下面那一行记忆索引)以前是附件面板里的一个开关,属于很老的
+  // 一段代码;现在没有开关了:调试模式开着就一直显示,关掉自动收起 —— 直接派生自总闸,
+  // 不需要额外的状态,也就不存在「总闸关了、展开态还留着」的可能。
   val devMode = DevMode.enabled
-  // 已点开「全部显示」:每条 AI 回复下面附带这一轮的记忆索引(角色 UID / 用户 UID / 落盘时间)
-  var showMemory by remember(chat) { mutableStateOf(false) }
 
-  // 输入栏上方的面板:附件条 ⇄ 导演模式面板 ⇄ 记忆设置面板,共用同一个弹出位置(同一时刻只开一个)
+  // 输入栏上方的面板:同一个弹出位置里换页(入口网格 / 指令帮助 / 场景 / 记忆设置)。
+  // 停在哪一页只由 [sheetPage] 一个枚举决定 —— 以前是三个互斥的布尔,关面板时要一起清,
+  // 少清一个就会出现「面板收起来了、下一页却已经选好」的状态。
   var attachPanelOpen by remember(chat) { mutableStateOf(false) }
-  var directorOpen by remember(chat) { mutableStateOf(false) }
-  // 记忆设置:调的是**当前这个角色**的总结提示词与长度上限(见 MemorySettingsSheet)
-  var memorySheetOpen by remember(chat) { mutableStateOf(false) }
-  // 面板里的草稿只在面板开着时存在:关掉就丢,不会以「半截输入」的形态进请求体
+  var sheetPage by remember(chat) { mutableStateOf(SheetPage.Root) }
+  // 场景表单的草稿只在那一页开着时存在:关掉就丢,不会以「半截输入」的形态进请求体
   var sceneDraft by remember(chat) { mutableStateOf(SceneDraft()) }
   var sceneError by remember(chat) { mutableStateOf<String?>(null) }
 
   // 已读状态只在进入会话时写一次。以前放在组合体里,每帧重组都会扫一遍全部消息
   LaunchedEffect(chat) { viewModel.read(context, chat) }
+
+  // 模块 4.2 —— 阻塞式记忆总结的状态:Loading 时输入框与发送按钮都要禁用
+  val summaryState = viewModel.summaryState
+
+  // 模块 1.2 —— 时钟生命周期:进后台冻结虚拟时间,回前台恢复并剔除后台流逝的时间差。
+  // 用 LifecycleEventObserver 而不是在 send() 里临时判:页面被系统回收 / 切到别的页都算退出。
+  // 本体代入没有虚拟时钟(时间就是系统时间),所以不注册这个观察者 —— 进出后台不为它读写任何东西。
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(chat.friend.id) {
+    if (chat.friend.roleplayMode != RoleplayMode.AVATAR_BASED) return@DisposableEffect onDispose {}
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_STOP -> viewModel.onClockBackground(context, chat)
+        Lifecycle.Event.ON_START -> viewModel.onClockForeground(context, chat)
+        else -> Unit
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   val selected = viewModel.selectedMsgs
   val selectionMode = selected.isNotEmpty()
@@ -126,16 +178,14 @@ fun ConversationPage(
 
   // 菜单开着时,返回先收起菜单;ConversationPage 比首页的预测性返回后注册,所以它优先
   BackHandler(enabled = menuMsg != null) { menuMsg = null }
-  // 附件 / 导演 / 记忆设置面板开着时,返回先收起面板(先收回二级面板,再收附件条)
+  // 面板开着时,返回先回入口网格,已经在入口网格了才收起面板(先收回二级页,再收附件条)
   BackHandler(enabled = attachPanelOpen) {
-    when {
-      memorySheetOpen -> memorySheetOpen = false
-      directorOpen -> {
-        directorOpen = false
+    when (sheetPage) {
+      SheetPage.Root -> attachPanelOpen = false
+      else -> {
+        sheetPage = SheetPage.Root
         sceneError = null
       }
-
-      else -> attachPanelOpen = false
     }
   }
 
@@ -144,6 +194,18 @@ fun ConversationPage(
       .joinToString("\n") { it.text }
     clipboard.setText(AnnotatedString(text))
     viewModel.clearSelection()
+  }
+
+  // 顶栏那条小字 → 场景表单(时间 / 地点 / 天气)。
+  // 这张表单原来挂在附件面板的「导演模式」入口上,那个入口现在是指令帮助表;
+  // 场景编辑改由这条小字进入 —— 想改时间就去点显示时间的那一行,比翻两层面板直白。
+  // **本体代入没有剧情时钟**(参见 MainViewModel.hasWorld):点了也没东西可改,所以入口传 null。
+  val openScene = {
+    // 每次打开都重读一次:面板外的 /time 指令也可能刚改过时钟
+    sceneDraft = viewModel.sceneDraft(context, chat.friend.id)
+    sceneError = null
+    sheetPage = SheetPage.Scene
+    attachPanelOpen = true
   }
 
   Scaffold(
@@ -159,7 +221,19 @@ fun ConversationPage(
           onDelete = { pendingDelete = selected.toList() },
         )
       } else {
-        TitleBar(chat.friend.name, onBack) {
+        TitleBar(
+          chat.friend.name,
+          onBack,
+          rowHeight = TITLE_ROW_HEIGHT,
+          bottom = {
+            ChatFavorLine(
+              chat,
+              viewModel,
+              // 本体代入没有剧情时钟:整行不可点(否则点开一张改不了任何东西的表单)
+              onOpenScene = openScene.takeIf { chat.friend.roleplayMode == RoleplayMode.AVATAR_BASED },
+            )
+          }
+        ) {
           Icon(
             painterResource(R.drawable.ui_menu_bars),
             contentDescription = "聊天信息",
@@ -175,6 +249,25 @@ fun ConversationPage(
     },
     bottomBar = {
       Column {
+        // 模块 4.3 —— 固化记忆时的阻塞反馈(输入框同时被禁用)
+        if (summaryState is SummaryState.Loading) {
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .background(AppTheme.colors.background)
+              .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              "【正在固化记忆,请稍候...】",
+              Modifier.weight(1f),
+              fontSize = 12.sp,
+              color = AppTheme.colors.textSecondary,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
         // 等回复 / 请求失败的状态行:只在需要时出现,平时不占高度
         ChatStatusLine(
           error = viewModel.replyError,
@@ -185,29 +278,30 @@ fun ConversationPage(
         )
         ChatBottomBar(
           onSend = { text -> viewModel.send(context, chat, text) },
+          // 固化记忆期间禁止发送:这一轮的总结必须先成功
+          enabled = summaryState !is SummaryState.Loading,
           draft = inputDraft,
           onDraftChange = { inputDraft = it },
           sheetOpen = attachPanelOpen,
           onSheetOpenChange = { open ->
             attachPanelOpen = open
-            directorOpen = false
-            memorySheetOpen = false
+            // 收起再打开总是从入口网格起步,不会停在上次那一页(场景草稿等进那一页时再读)
+            sheetPage = SheetPage.Root
             sceneError = null
-            // 每次打开都重读一次当前场景:面板外的 /time 指令也可能刚改过时钟
-            if (open) sceneDraft = viewModel.sceneDraft(context, chat.friend.id)
           },
           sheet = {
-            if (memorySheetOpen) {
-              // 记忆设置:friendId 固定为当前会话的角色 —— 面板里没有任何切换角色的入口,
-              // 所以它改的必然只是这个角色的数据
-              MemorySettingsSheet(
-                viewModel = viewModel,
-                friendId = chat.friend.id,
-                characterName = chat.friend.name,
-                onBack = { memorySheetOpen = false },
+            when (sheetPage) {
+              SheetPage.Help -> DirectorHelpSheet(
+                onPick = { text ->
+                  // 填进去的是示例(解析器认得、能直接发出去的那一版),不是带占位词的语法
+                  inputDraft = text
+                  sheetPage = SheetPage.Root
+                  attachPanelOpen = false
+                },
+                onBack = { sheetPage = SheetPage.Root },
               )
-            } else if (directorOpen) {
-              DirectorScenePanel(
+
+              SheetPage.Scene -> DirectorScenePanel(
                 draft = sceneDraft,
                 onDraftChange = { sceneDraft = it },
                 error = sceneError,
@@ -217,45 +311,98 @@ fun ConversationPage(
                   val reason = viewModel.saveScene(context, chat, sceneDraft)
                   sceneError = reason
                   if (reason == null) {
-                    directorOpen = false
+                    sheetPage = SheetPage.Root
                     attachPanelOpen = false
                   }
                 },
                 onBack = {
-                  directorOpen = false
+                  sheetPage = SheetPage.Root
                   sceneError = null
                 },
               )
-            } else {
-              AttachSheet(
-                buildList {
-                  add(AttachEntry(label = "导演模式") {
-                    directorOpen = true
-                    sceneError = null
-                  })
-                  // 记忆设置:提示词 + 长度上限 + 清空,只作用于当前这个角色
-                  add(
-                    AttachEntry(
-                      label = "记忆设置",
-                      onClick = { memorySheetOpen = true },
-                      iconRes = R.drawable.ui_backup_memory,
-                    )
-                  )
-                  // 开发者的「全部显示」和导演模式并列在同一个面板里
-                  if (devMode) {
+
+              // 记忆设置:friendId 固定为当前会话的角色 —— 面板里没有任何切换角色的入口,
+              // 所以它改的必然只是这个角色的数据
+              SheetPage.Memory -> MemorySettingsSheet(
+                viewModel = viewModel,
+                friendId = chat.friend.id,
+                characterName = chat.friend.name,
+                onBack = { sheetPage = SheetPage.Root },
+              )
+
+              SheetPage.Root -> {
+                // 深度思考:这个会话的开关。写法按服务商走(见 ThinkingToggle):
+                // 千问写 enable_thinking、DeepSeek / MiMo 写 thinking.type;
+                // 认不出来的服务商不发参数,入口直说「不支持」。
+                val apiKey = viewModel.apiKeyOf(chat)
+                val thinkingSupported =
+                  apiKey != null && ThinkingToggle.supported(apiKey.model, apiKey.url)
+                // 点下去没反应最难受:不支持时当场把原因说清楚(没 KEY / 这家没内置开关)
+                val thinkingHint = when {
+                  apiKey == null -> "还没有 API KEY:先在「我 → API KEY 管理」里添加一条"
+                  !thinkingSupported -> "这条 API KEY 的服务商没有内置深度思考开关"
+                  else -> null
+                }
+                AttachSheet(
+                  buildList {
+                    // 深度思考:放在第一格 —— 这一轮想让它多想一会儿时,它就是最先要点的那一下
                     add(
                       AttachEntry(
-                        label = if (showMemory) "收起全部" else "全部显示",
-                        onClick = {
-                          showMemory = !showMemory
-                          attachPanelOpen = false
+                        label = thinkingLabel(chat.thinking, thinkingSupported),
+                        iconRes = R.drawable.ui_thinking,
+                        // 不支持的 KEY 不上色:否则会出现「不支持」与「开着」同时成立的自相矛盾
+                        active = thinkingSupported && chat.thinking,
+                      ) {
+                        // 不支持时不能光弹提示:已经开着的话要允许拨回去(否则就是一个 UI 摸不到的死状态)
+                        if (thinkingHint == null || chat.thinking) {
+                          viewModel.toggleThinking(context, chat)
+                        } else {
+                          Toast.makeText(context, thinkingHint, Toast.LENGTH_SHORT).show()
+                        }
+                      }
+                    )
+                    // 指令帮助:替换了原来那个打开「导演模式」表单的入口 —— 同一个位置,
+                    // 现在点开是一张对照表,再点一行就把示例填进输入框(场景表单改从顶栏小条进入)。
+                    add(
+                      AttachEntry(
+                        label = "指令帮助",
+                        icon = {
+                          Icon(
+                            Icons.Filled.Info,
+                            contentDescription = "指令帮助",
+                            Modifier.size(24.dp),
+                            tint = AppTheme.colors.textPrimary
+                          )
                         },
-                        iconRes = R.drawable.ui_menu_bars,
+                      ) { sheetPage = SheetPage.Help }
+                    )
+                    // 记忆设置:提示词 + 长度上限 + 清空,只作用于当前这个角色
+                    add(
+                      AttachEntry(
+                        label = "记忆设置",
+                        onClick = { sheetPage = SheetPage.Memory },
+                        iconRes = R.drawable.ui_backup_memory,
                       )
                     )
+                    // 记忆索引的「全部显示」不在这里:「调试模式」开着时它自动显示,
+                    // 关掉自动收起,不设开关(见上方 devMode 那段注释)。
+                    // 调试记录:和「全部显示」同一个总闸(见 Inspector.visible)。
+                    // 打开的是**当前会话这个角色**的记录,列表页里也只有它的数据。
+                    if (devMode) {
+                      add(
+                        AttachEntry(
+                          label = "调试记录",
+                          onClick = {
+                            attachPanelOpen = false
+                            viewModel.openInspector(chat.friend.id)
+                          },
+                          iconRes = R.drawable.ui_dev_request,
+                        )
+                      )
+                    }
                   }
-                }
-              )
+                )
+              }
             }
           },
         )
@@ -273,6 +420,11 @@ fun ConversationPage(
     LaunchedEffect(key1 = chat.msgs.size) {
       if (chat.msgs.isNotEmpty()) {
         listState.animateScrollToItem(chat.msgs.lastIndex)
+      }
+    }
+    LaunchedEffect(chat.streamingMessage?.text, chat.streamingMessage?.thinking) {
+      if (chat.streamingMessage != null && !listState.canScrollForward) {
+        listState.scrollToItem(chat.msgs.size)
       }
     }
     // 键盘弹起会把列表的可视区压矮,而 LazyColumn 默认只认「第一个可见项」的位置,
@@ -297,9 +449,9 @@ fun ConversationPage(
     }
     MessageList(
       messages = chat.msgs,
+      streaming = chat.streamingMessage,
       selected = selected,
       selectionMode = selectionMode,
-      showMemory = showMemory,
       listState = listState,
       modifier = Modifier.padding(paddingValues),
       onLongPress = { msg ->
@@ -380,6 +532,53 @@ fun ConversationPage(
       }
     )
   }
+
+  // 模块 4.3 —— 固化失败:警示弹窗。只有两个出口(重试 / 强制跳过),
+  // 点弹窗外部不关:它必须二选一,否则输入栏一直锁着。
+  // 只给「拦下它的那个会话」弹:切到别的会话后不能在别人的聊天里弹这张窗
+  // (否则重试/跳过会把上一句消息发进当前会话)。
+  val summaryFailure = summaryState as? SummaryState.Error
+  if (summaryFailure != null && viewModel.pendingSummaryFriendId == chat.friend.id) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text("记忆固化失败") },
+      text = {
+        Column {
+          Text(summaryFailure.message)
+          Spacer(Modifier.height(8.dp))
+          Text("重试会再请求一次总结;强制跳过会把这一段当作已总结,不再拦你。")
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { viewModel.retryBlockingSummary(context, chat) }) {
+          Text("重试", color = AppTheme.colors.iconCurrent)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { viewModel.forceSkipSummary(context, chat) }) {
+          Text("强制跳过", color = AppTheme.colors.badge)
+        }
+      }
+    )
+  }
+
+  // 模块 1.3 —— 时间回退确认:当前时刻比最后一条消息晚 5 分钟以上时出现
+  val rollback = viewModel.rollbackEvent
+  if (rollback != null) {
+    AlertDialog(
+      onDismissRequest = { viewModel.dismissRollback() },
+      title = { Text("要回退时间吗") },
+      text = { Text("你已经离开 ${rollback.diffMinutes} 分钟。把时间拨回上一轮对话的时刻吗?") },
+      confirmButton = {
+        TextButton(onClick = { viewModel.confirmRollback(context, chat) }) {
+          Text("回退", color = AppTheme.colors.iconCurrent)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { viewModel.dismissRollback() }) { Text("不用") }
+      }
+    )
+  }
 }
 
 /**
@@ -399,9 +598,9 @@ private fun androidx.compose.foundation.lazy.LazyListState.isLastItemClipped(): 
 @Composable
 private fun MessageList(
   messages: List<Msg>,
+  streaming: Msg?,
   selected: List<Msg>,
   selectionMode: Boolean,
-  showMemory: Boolean,
   listState: androidx.compose.foundation.lazy.LazyListState,
   modifier: Modifier = Modifier,
   onLongPress: (Msg) -> Unit,
@@ -427,7 +626,6 @@ private fun MessageList(
         msg = msg,
         selected = selected.any { it === msg },
         selectionMode = selectionMode,
-        showMemory = showMemory,
         showMenu = menuMsg === msg,
         modifier = Modifier.animateItemPlacement(ItemPlacementSpec),
         onLongPress = { onLongPress(msg) },
@@ -439,7 +637,16 @@ private fun MessageList(
         onMultiSelect = { onMultiSelect(msg) },
       )
     }
-    if (messages.isEmpty()) {
+    if (streaming != null) {
+      item {
+        MessageItem(
+          msg = streaming, selected = false, selectionMode = false, showMenu = false,
+          onLongPress = {}, onTap = {}, onDismissMenu = {}, onCopy = {}, onDelete = {},
+          onRollback = {}, onMultiSelect = {},
+        )
+      }
+    }
+    if (messages.isEmpty() && streaming == null) {
       item {
         Text(
           "还没有聊天记录,打个招呼吧",
@@ -523,6 +730,57 @@ private fun RowScope.BarAction(text: String, color: androidx.compose.ui.graphics
 }
 
 /**
+ * 会话页标题行的高度:比别处(48dp)矮 6dp。
+ *
+ * 矮下来的这几 dp 让给下面的 [ChatFavorLine],于是顶栏整体只多出「一行小字」的高度,
+ * 而返回键 / 三条杠 / 角色名相对原来还往上挪了一点点 —— 看着是给好感腾了地方,不是凭空多一块。
+ */
+private val TITLE_ROW_HEIGHT = 42.dp
+
+/** 好感那一行的字号:11sp 是一行小字,不撑高顶栏,也不跟角色名抢注意力。 */
+private val STRIP_FONT_SIZE = 11.sp
+
+/**
+ * 标题行下面那行**好感度**。
+ *
+ * 标题栏里只留这一项,位置还是原来的左上角,但**没有底框了**:不画圆角矩形、不铺底色,
+ * 就是一行小字 —— 顶栏不再多出一条「小条」,好感度也不再被框在一个盒子里。
+ *
+ * 它依旧是**活的**:换角色、来新消息(总结会把新状态并进好感度)、导演指令 / 场景面板保存
+ * 都会重查一次 memory.db 里那一行;还没查完时先占位显示「好感 --」,宽度不会来回跳。
+ *
+ * 时间与世界状态**不在这里显示**(顶栏只保留好感);角色代入时整行仍可点,
+ * 点开的是场景表单(时间 / 地点 / 天气)。本体代入没有剧情时钟,调用方传 null → 不可点。
+ */
+@Composable
+private fun ChatFavorLine(chat: Chat, viewModel: MainViewModel, onOpenScene: (() -> Unit)?) {
+  val context = LocalContext.current
+  var favorability by remember(chat.friend.id) { mutableStateOf<Int?>(null) }
+  // 好感存在 memory.db(要查一次库)。刷新信号:换角色、来了新消息、导演指令 / 场景面板保存
+  val rounds = chat.msgs.size
+  val clockNotice = viewModel.clockNotice
+  LaunchedEffect(chat.friend.id, rounds, clockNotice) {
+    favorability = viewModel.favorability(context, chat.friend.id)
+  }
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .then(if (onOpenScene != null) Modifier.clickable(onClick = onOpenScene) else Modifier)
+      // 左边 20dp = 原来小条的外边距 12dp + 内边距 8dp:去掉白框后文字位置一点没动
+      .padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    // 左上角:当前好感度。还没查完库时先占个「--」,这一行的宽度就不会来回跳
+    Text(
+      t("好感 {0}", favorability ?: "--"),
+      fontSize = STRIP_FONT_SIZE,
+      color = AppTheme.colors.textSecondary,
+      maxLines = 1
+    )
+  }
+}
+
+/**
  * 输入栏上方的一行状态:正在等回复时显示「对方正在输入...」,请求失败时显示原因。
  *
  * 失败原因只是这一轮请求的状态,不进聊天记录:它不是谁说过的话,点一下就能收起。
@@ -585,7 +843,7 @@ private val BAR_BUTTON_PADDING = 4.dp
 fun ChatBottomBar(
   onSend: (String) -> Unit,
   /**
-   * 底部面板的内容(入口网格或导演模式表单)。null 表示这页没有附件入口,
+   * 底部面板的内容(入口网格 / 指令帮助表 / 场景表单 / 记忆设置)。null 表示这页没有附件入口,
    * 加号只作视觉占位,和发送按钮并排时重量一致。
    */
   sheet: (@Composable () -> Unit)? = null,
@@ -599,15 +857,17 @@ fun ChatBottomBar(
    */
   draft: String? = null,
   onDraftChange: (String) -> Unit = {},
+  /** 输入与发送是否可用:固化记忆期间整条输入栏禁用(模块 4.3)。 */
+  enabled: Boolean = true,
 ) {
   var internalText by remember { mutableStateOf("") }
   val editingText = draft ?: internalText
   val writeText: (String) -> Unit = { if (draft == null) internalText = it else onDraftChange(it) }
-  val canSend = editingText.isNotBlank()
+  val canSend = enabled && editingText.isNotBlank()
   val focusManager = LocalFocusManager.current
   val send = {
     val text = editingText.trim()
-    if (text.isNotEmpty()) {
+    if (enabled && text.isNotEmpty()) {
       onSend(text)
       writeText("")
     }
@@ -618,6 +878,7 @@ fun ChatBottomBar(
       writeText = writeText,
       send = send,
       canSend = canSend,
+      enabled = enabled,
       hasSheet = sheet != null,
       sheetOpen = sheetOpen,
       onToggleSheet = {
@@ -655,7 +916,7 @@ fun ChatBottomBar(
 }
 
 /**
- * 底部面板要让出的空间:键盘弹起时让出键盘(面板被顶到键盘上方,导演模式里填时间时才不会被挡住),
+ * 底部面板要让出的空间:键盘弹起时让出键盘(面板被顶到键盘上方,场景表单里填时间时才不会被挡住),
  * 否则让出导航栏。
  *
  * 和 [TabBar] 的 `bottomBarSpace` 一样在**布局阶段**读值:键盘动画期间 inset 逐帧变化,
@@ -687,6 +948,7 @@ private fun ChatInputRow(
   writeText: (String) -> Unit,
   send: () -> Unit,
   canSend: Boolean,
+  enabled: Boolean,
   hasSheet: Boolean,
   sheetOpen: Boolean,
   onToggleSheet: () -> Unit,
@@ -707,7 +969,7 @@ private fun ChatInputRow(
     }
     BasicTextField(
       editingText, onValueChange = writeText,
-      Modifier
+      modifier = Modifier
         .weight(1f)
         .padding(4.dp, 8.dp)
         // 不能写死 height:写死之后内容多少行都显示在同一格里,多出来的直接被裁掉
@@ -715,6 +977,7 @@ private fun ChatInputRow(
         .clip(MaterialTheme.shapes.small)
         .background(AppTheme.colors.textFieldBackground)
         .padding(start = 8.dp, top = INPUT_TEXT_PADDING, end = 8.dp, bottom = INPUT_TEXT_PADDING),
+      enabled = enabled,
       cursorBrush = SolidColor(AppTheme.colors.textPrimary),
       textStyle = TextStyle(
         fontSize = 15.sp,
@@ -736,7 +999,7 @@ private fun ChatInputRow(
         contentDescription = "附件",
         Modifier
           .align(Alignment.CenterVertically)
-          .clickable(onClick = onToggleSheet)
+          .clickable(enabled = enabled, onClick = onToggleSheet)
           .rotate(plusRotation)
           .padding(BAR_BUTTON_PADDING)
           .size(BAR_BUTTON_SIZE),
@@ -824,7 +1087,6 @@ fun MessageItem(
   msg: Msg,
   selected: Boolean = false,
   selectionMode: Boolean = false,
-  showMemory: Boolean = false,
   showMenu: Boolean = false,
   modifier: Modifier = Modifier,
   onLongPress: () -> Unit = {},
@@ -835,6 +1097,23 @@ fun MessageItem(
   onRollback: () -> Unit = {},
   onMultiSelect: () -> Unit = {},
 ) {
+  // 系统输出(角色卡背景):不属于任何一方,居中显示,走另一套渲染
+  if (msg.system) {
+    SystemMessageItem(
+      msg = msg,
+      selected = selected,
+      selectionMode = selectionMode,
+      showMenu = showMenu,
+      modifier = modifier,
+      onLongPress = onLongPress,
+      onTap = onTap,
+      onDismissMenu = onDismissMenu,
+      onCopy = onCopy,
+      onDelete = onDelete,
+      onMultiSelect = onMultiSelect,
+    )
+    return
+  }
   val mine = msg.from == User.Me
   val bubbleColor = if (mine) AppTheme.colors.bubbleMe else AppTheme.colors.bubbleOthers
   // drawBehind 不在 @Composable 作用域里,颜色必须先取好
@@ -892,6 +1171,12 @@ fun MessageItem(
           .padding(20.dp, 10.dp),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start
       ) {
+        // 深度思考:思考过程收在气泡顶部的一小块里,点标题展开 / 收起。
+        // 设置里那个开关关掉时整块不打印(见 ThinkingSetting.showThinking) —— 思考照样在服务端发生。
+        val thinking = msg.thinking?.takeIf { it.isNotBlank() }
+        if (!mine && thinking != null && ThinkingSetting.showThinking) {
+          ThinkingBlock(thinking)
+        }
         Text(
           msg.text,
           color = if (mine) AppTheme.colors.textPrimaryMe else AppTheme.colors.textPrimary
@@ -905,9 +1190,10 @@ fun MessageItem(
             color = AppTheme.colors.textSecondary
           )
         }
-        // 开发者模式的「全部显示」:这一轮落盘时的记忆索引,只挂在 AI 回复那一侧。
-        // 条件里再判一次 DevMode:关掉开发者模式后,这些存储信息一定不会出现在普通界面上
-        if (!mine && showMemory && DevMode.enabled) {
+        // 「全部显示」:这一轮落盘时的记忆索引,只挂在 AI 回复那一侧。
+        // 没有自己的开关 —— 调试模式开着就显示,关掉就不显示。「全部显示」这个动作
+        // 因此完全由 DevMode 决定,这里读的也是它。
+        if (!mine && DevMode.enabled) {
           msg.memory?.let { memory ->
             Text(
               memory.label(),
@@ -937,6 +1223,96 @@ fun MessageItem(
     if (mine) UserAvatar(msg.from, size = 40.dp)
   }
 }
+
+/**
+ * 系统输出的一条消息(目前只有角色卡的「背景」)。
+ *
+ * 位置:既不是对方说的话(不靠左),也不是用户打的字(不靠右),所以**居中**摆。
+ * 样式:它不是一次发言,所以不用气泡,给一块**淡蓝半透明的小框**(底色 10%、同色细边 20%,
+ * 文字比对话正文小一号且取略深的蓝),内容以「背景:......」的形式写在框里。
+ *
+ * 其它行为一律与普通消息相同:长按有复制 / 删除 / 多选,多选时能被勾上,删除也走同一套落盘。
+ * 唯独**没有回滚**:回滚的语义是「这句话我不发了,改一改重说」,而系统输出的原文不在输入框里,
+ * 截断到它之前会连开场一起抹掉。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SystemMessageItem(
+  msg: Msg,
+  selected: Boolean,
+  selectionMode: Boolean,
+  showMenu: Boolean,
+  modifier: Modifier = Modifier,
+  onLongPress: () -> Unit,
+  onTap: () -> Unit,
+  onDismissMenu: () -> Unit,
+  onCopy: () -> Unit,
+  onDelete: () -> Unit,
+  onMultiSelect: () -> Unit,
+) {
+  val haptic = LocalHapticFeedback.current
+  // drawWithCache 用不上(这里是不带尖角的普通圆角块),颜色直接取好
+  val frameColor = if (selected) AppTheme.colors.badge.copy(alpha = 0.16f) else AppTheme.colors.systemBubble
+  Row(
+    modifier
+      .fillMaxWidth()
+      .padding(horizontal = 8.dp, vertical = 6.dp),
+    horizontalArrangement = Arrangement.Center,
+    verticalAlignment = Alignment.Top
+  ) {
+    if (selectionMode) SelectMark(selected)
+    // 外层只负责限宽(长背景最多占这么宽),内层按内容收缩:短文本不会被拉成一整块
+    Box(Modifier.fillMaxWidth(SYSTEM_MSG_WIDTH), contentAlignment = Alignment.Center) {
+      Box {
+        Column(
+          Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(frameColor)
+            .border(0.5.dp, AppTheme.colors.systemBubbleBorder, RoundedCornerShape(6.dp))
+            .combinedClickable(
+              onClick = onTap,
+              onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongPress()
+              }
+            )
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+        ) {
+          Text(
+            SYSTEM_MSG_PREFIX + msg.text,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = AppTheme.colors.systemText
+          )
+          // 与普通气泡一致:Self-insert 会话里的时间戳同样落在系统输出上(目前不会出现)
+          msg.time?.let { time ->
+            Text(
+              time,
+              Modifier.padding(top = 2.dp),
+              fontSize = 10.sp,
+              color = AppTheme.colors.textSecondary
+            )
+          }
+        }
+        DropdownMenu(expanded = showMenu, onDismissRequest = onDismissMenu) {
+          MenuRow("复制") { onCopy() }
+          MenuRow("删除") { onDelete() }
+          MenuRow("多选") { onMultiSelect() }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 系统输出小框里固定的前缀。目前系统输出只有角色卡「背景」一种,
+ * 所以不给 [Msg] 加类型字段,前缀直接写死;将来多出别的种类再换成字段。
+ * 只加在渲染上,消息本体的文本(要发给模型、要落盘的内容)不含这个前缀。
+ */
+private const val SYSTEM_MSG_PREFIX = "背景:"
+
+/** 系统输出卡片最多占对话宽度的多少:留出两侧空白,和左右两列的气泡区分开。 */
+private const val SYSTEM_MSG_WIDTH = 0.78f
 
 @Composable
 private fun MenuRow(text: String, onClick: () -> Unit) {

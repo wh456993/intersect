@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -31,8 +32,9 @@ import org.junit.runner.RunWith
 class BackupServiceTest {
   private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
 
-  /** 参与备份的四份 prefs,和四个 Store 里的私有常量一致。 */
-  private val prefsNames = listOf("chat_store", "friends_store", "api_key_store", "immediate_memory")
+  /** 参与备份的几份 prefs,和各个 Store 里的私有常量一致。 */
+  private val prefsNames =
+    listOf("chat_store", "friends_store", "api_key_store", "immediate_memory", "me_profile")
   private val snapshot = mutableMapOf<String, Map<String, *>>()
   private var exported: File? = null
 
@@ -73,7 +75,8 @@ class BackupServiceTest {
 
   private fun seed() {
     val friend = User("friend_a", "角色 A", 0, signature = "签名 A", role = "身份 A", personality = "性格 A")
-    FriendsStore.save(context, listOf(DawnAssistant.assistant(), friend))
+    val other = User("friend_b", "角色 B", 0, role = "身份 B")
+    FriendsStore.save(context, listOf(other, friend))
     ChatStore.save(
       context,
       listOf(
@@ -124,7 +127,7 @@ class BackupServiceTest {
     assertEquals(2, preview.counts.characters)
 
     val payload = BackupService.payload(BackupDocument.of(file))
-    assertEquals(setOf("dawn_assistant", "friend_a"), payload.characters!!.map { it.id }.toSet())
+    assertEquals(setOf("friend_b", "friend_a"), payload.characters!!.map { it.id }.toSet())
     assertEquals("身份 A", payload.characters!!.first { it.id == "friend_a" }.role)
     // 一份文件只装一类内容
     assertNull(payload.chats)
@@ -298,6 +301,61 @@ class BackupServiceTest {
     assertEquals(1, stats.memories)
     assertEquals(1, stats.memoryOwners)
     assertEquals(1, stats.apiKeys)
+  }
+
+  // ---------------------------------------------------------------- 我自己的名片
+
+  /**
+   * 整包要带上「我」自己的名片:昵称 / 签名 / 在线状态 / 头像图片换机之后都还在。
+   *
+   * 这不是任何角色卡的一部分([MeProfile] 另存一份),所以只能靠整包自己带着走。
+   */
+  @Test
+  fun fullBackupCarriesMeProfile() {
+    seed()
+    val original = MeProfile.snapshot(context)
+    try {
+      MeProfile.setName(context, "导出时的名字")
+      MeProfile.setSignature(context, "导出时的签名")
+      MeProfile.setStatus(context, UserStatus.Online)
+      MeProfile.avatarFile(context).writeBytes(byteArrayOf(4, 2, 0))
+      MeProfile.onAvatarSaved(context)
+
+      val file = exportFile(BackupSection.Full)
+
+      // 换一台机器就是「应用刚装好」:名片是默认的那张,头像文件也不存在
+      MeProfile.setName(context, "改过的名字")
+      MeProfile.setSignature(context, "改过的签名")
+      MeProfile.setStatus(context, UserStatus.Busy)
+      MeProfile.avatarFile(context).delete()
+      MeProfile.onAvatarSaved(context)
+
+      val result = BackupService.restore(context, BackupDocument.of(file), RestoreMode.Merge)
+      assertTrue(result.profileRestored)
+      val restored = MeProfile.snapshot(context)
+      assertEquals("导出时的名字", restored.name)
+      assertEquals("导出时的签名", restored.signature)
+      assertEquals(UserStatus.Online.key, restored.status)
+      assertArrayEquals(byteArrayOf(4, 2, 0), restored.avatar)
+      assertArrayEquals(byteArrayOf(4, 2, 0), MeProfile.avatarFile(context).readBytes())
+    } finally {
+      MeProfile.restore(context, original)
+      if (original.avatar == null) MeProfile.avatarFile(context).delete()
+    }
+  }
+
+  /** 单类导出不带名片,导回去也不会动它(四份文件各自独立的底线)。 */
+  @Test
+  fun characterBackupDoesNotCarryMeProfile() {
+    seed()
+    MeProfile.setName(context, "不该被角色卡备份碰到的名字")
+    val file = exportFile(BackupSection.Characters)
+
+    assertNull(BackupService.payload(BackupDocument.of(file)).me)
+    val restored = BackupService.restore(context, BackupDocument.of(file), RestoreMode.Merge)
+    assertFalse(restored.profileRestored)
+    assertEquals("不该被角色卡备份碰到的名字", MeProfile.name)
+    MeProfile.setName(context, MeProfile.DEFAULT_NAME)
   }
 
   /** 真机上的落盘路径:走 MediaStore 的 Downloads 集合,等价于用户在「保存到」里选的位置。 */

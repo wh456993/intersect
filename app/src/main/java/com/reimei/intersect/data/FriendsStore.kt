@@ -1,6 +1,7 @@
 package com.reimei.intersect.data
 
 import android.content.Context
+import com.reimei.intersect.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -16,27 +17,21 @@ object FriendsStore {
   private const val KEY_LIST = "friends"
   private const val AVATAR_DIR = "friends"
 
-  /** 默认角色:首次启动(没有任何记录)时给内置助手,避免列表空着。 */
-  private val DEFAULTS = listOf(DawnAssistant.assistant())
-
   fun avatarFile(context: Context, friendId: String): File =
     File(File(context.filesDir, AVATAR_DIR).apply { mkdirs() }, "$friendId.jpg")
 
   fun newFriendId(): String = "friend_${System.currentTimeMillis()}"
 
-  /** 读取好友列表;从未保存过时返回默认角色并落盘。 */
+  /** 读取好友列表;从未保存过时返回空列表 —— 应用不自带任何默认角色卡,第一张由用户自己建。 */
   fun load(context: Context): List<User> {
-    val raw = prefsOf(context).getString(KEY_LIST, null) ?: run {
-      save(context, DEFAULTS)
-      return DEFAULTS
-    }
+    val raw = prefsOf(context).getString(KEY_LIST, null) ?: return emptyList()
     return try {
       val array = JSONArray(raw)
       (0 until array.length()).mapNotNull { index ->
         array.optJSONObject(index)?.let { userFromJson(it) }
       }
     } catch (e: Exception) {
-      DEFAULTS
+      emptyList()
     }
   }
 
@@ -77,24 +72,23 @@ internal fun userToJson(user: User): JSONObject = JSONObject().apply {
 /** 从 JSON 还原用户;缺少 id 时返回 null。 */
 internal fun userFromJson(obj: JSONObject): User? {
   val id = obj.optString("id").takeIf { it.isNotEmpty() } ?: return null
-  // 内置角色的签名始终以代码为准:旧版本落盘的是旧品牌名,读回来要跟着改。
-  // 名字则优先用落盘值 —— 用户在角色设置里改过名就得算数,没存过才回落到代码里的名称
-  val builtIn = if (id == DawnAssistant.ID) DawnAssistant.assistant() else null
-  // 内置角色没存过模式时按它的默认值(Self-insert)算;用户手动切换过后就尊重落盘值
-  val modeField = obj.optString("roleplayMode")
+  // 没有内置角色了:头像只有用户自己裁的那张([User.avatarPath]),没有就落到占位图;
+  // 角色设定与模式全部以落盘值为准
   return User(
     id = id,
-    name = obj.optString("name").takeIf { it.isNotEmpty() } ?: builtIn?.name ?: "未命名",
-    avatar = DawnAssistant.builtInAvatarFor(id),
+    name = obj.optString("name").takeIf { it.isNotEmpty() } ?: "未命名",
+    avatar = R.drawable.ui_avatar_blank,
     avatarPath = obj.optString("avatarPath").takeIf { it.isNotEmpty() },
-    signature = builtIn?.signature ?: obj.optString("signature").takeIf { it.isNotEmpty() },
+    signature = obj.optString("signature").takeIf { it.isNotEmpty() },
     role = obj.optString("role").takeIf { it.isNotEmpty() },
     personality = obj.optString("personality").takeIf { it.isNotEmpty() },
-    roleplayMode = if (modeField.isEmpty() && builtIn != null) builtIn.roleplayMode
-      else RoleplayMode.fromName(modeField),
-    // 老数据还没有这一项:留 null,由 MainViewModel 读入时补号;内置角色永远是 0
-    uid = builtIn?.uid
-      ?: if (obj.has("uid")) obj.optLong("uid", 0L).takeIf { it > 0L } else null,
+    roleplayMode = RoleplayMode.fromName(obj.optString("roleplayMode")),
+    // 老数据还没有这一项:留 null,由 MainViewModel 读入时补号
+    uid = if (obj.has("uid")) {
+      obj.optLong("uid", 0L).takeIf { it >= UidStore.FIRST_FREE_UID }
+    } else {
+      null
+    },
     // 世界侧设定:老数据 / 本体代入都没有,读不到就是 null
     worldview = obj.optJSONObject("worldview")?.let { json ->
       Worldview(

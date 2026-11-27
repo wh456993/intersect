@@ -10,9 +10,9 @@ import java.util.Locale
 /**
  * 开发者日志落盘。
  *
- * 优先写到用户目录(/sdcard)下的「intersect日志」文件夹,和相册、下载并列,方便用文件管理器找;
- * 应用没有被授予全部文件权限(或者外部存储不可挂载)时,退回本应用的外部目录,
- * 那里不需要任何权限。返回值就是真正写成功的那个文件。
+ * 优先写到用户指定的保存目录(「设置 → 文件默认路径」),没设过就是共享存储下的
+ * Download;两者都不可写时退回本应用的外部目录,那里不需要任何权限。
+ * 返回值就是真正写成功的那个文件。
  */
 object DevLogFiles {
   const val DIR_NAME = "intersect日志"
@@ -32,9 +32,11 @@ object DevLogFiles {
 
   private fun candidateDirs(context: Context): List<File> {
     val dirs = mutableListOf<File>()
+    // 用户指定的目录(没设过就是 Download)优先于默认的共享存储根
+    OutputPathSetting.current(context)?.let { dirs.add(File(it, DIR_NAME)) }
     @Suppress("DEPRECATION")
     val shared = Environment.getExternalStorageDirectory()
-    if (shared != null && shared.canWrite()) dirs.add(File(shared, DIR_NAME))
+    if (shared != null && OutputPath.canWrite(shared)) dirs.add(File(shared, DIR_NAME))
     context.getExternalFilesDir(null)?.let { dirs.add(File(it, DIR_NAME)) }
     dirs.add(File(File(context.filesDir, "logs"), DIR_NAME))
     return dirs

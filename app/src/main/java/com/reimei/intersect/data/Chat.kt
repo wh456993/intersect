@@ -26,6 +26,21 @@ class Chat(friend: User, var msgs: MutableList<Msg>) {
    * 用 mutableStateOf 而不是普通 var,是因为在聊天信息页里换一条 KEY 要立刻反映到界面上。
    */
   var apiKeyId: String? by mutableStateOf(null)
+
+  /**
+   * 这个会话的「深度思考」开关(入口在输入栏的附件面板里)。
+   *
+   * 打开时请求体里带上服务商的思考参数;关闭时也按这家的写法写「关」
+   * ([com.reimei.intersect.data.DevParamSpec.off] 为 null 的那家是「把这个参数删掉」)。
+   * DeepSeek / MiMo 必须显式写 `disabled`:不写的话思考型号默认会思考,那就成了关不掉。
+   *
+   * 跟着会话走而不是全局一份:同一台设备上可以这个角色想得深、那个角色不思考。
+   * 它随 [com.reimei.intersect.data.ChatStore] 落盘,也跟着备份走。
+   */
+  var thinking: Boolean by mutableStateOf(false)
+
+  /** 仅供界面展示,不进入历史、备份或存储。 */
+  var streamingMessage: Msg? by mutableStateOf(null)
 }
 
 /**
@@ -46,6 +61,27 @@ data class Msg(
    * 而不是让备份里那份索引白白丢掉。
    */
   var memory: MemoryStamp? = null,
+  /**
+   * 这条是不是**系统输出**:界面上排在对方(左)与自己(右)之外,居中显示。
+   *
+   * 目前只有角色卡的「背景」用它,而且只在会话第 1 轮由 [com.reimei.intersect.MainViewModel]
+   * 插进来一次(见 openingMsgs)。除了**居中显示**这一点,它和一条普通的用户消息没有区别:
+   * 参与轮次分组、进记忆总结、能被删除 / 多选 / 备份带走,也一样会被挤不进报文的历史淘汰规则
+   * 刷掉(报文只带最近一轮,见 [com.reimei.intersect.data.ChatService.messages])。
+   *
+   * 之所以不另造一种发送方([from] 仍是 [User.Me]):存储、备份、轮次分组、报文装配
+   * 全都按「是不是我发的」判断,系统输出属于用户侧,复用这条判据才不会有一堆分支要各改一遍。
+   */
+  val system: Boolean = false,
+  /**
+   * 这一轮模型给的思考过程(`reasoning_content`)。null / 空串表示没有思考内容。
+   *
+   * 只用于界面上的折叠展示(见 [com.reimei.intersect.ui.MessageItem]):不进请求体、
+   * 不进记忆总结、也不参与「复制」—— 它不是谁说过的话。
+   *
+   * 是 var:与 [memory] 同一口径 —— 从备份合并时,本机那条老消息(没有思考内容)可以被回填一份。
+   */
+  var thinking: String? = null,
 ) {
   var read: Boolean by mutableStateOf(false)
 }
@@ -72,8 +108,8 @@ fun truncateAt(msgs: MutableList<Msg>, target: Msg): Int {
 /**
  * 一轮对话落盘时留下的记忆索引,只给存储层与开发者模式看。
  *
- * [characterUid] 是这一轮对方角色的唯一 ID(内置角色 intersect 固定 0,见 [UidStore]),
- * [userUid] 是用户自己的 UID(固定 1),[storedAt] 是这条记忆真正写进设备的本地时间,
+ * [characterUid] 是这一轮对方角色的唯一 ID(见 [UidStore]),
+ * [userUid] 是用户自己的 UID(固定 0),[storedAt] 是这条记忆真正写进设备的本地时间,
  * 单位是秒(epoch second),显示时再按本地时区格式化。
  *
  * 一条消息对应一轮:「用户说一句 + AI 回一句」只产生这一份,挂在 AI 那条回复上,

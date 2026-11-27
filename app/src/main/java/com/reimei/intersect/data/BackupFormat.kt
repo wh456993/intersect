@@ -47,6 +47,8 @@ data class BackupCounts(
   val messages: Int = 0,
   val memories: Int = 0,
   val apiKeys: Int = 0,
+  /** 整包里的「我」(昵称 / 头像 / 签名 / 在线状态);0 表示这份备份不含你自己的资料。 */
+  val profile: Int = 0,
 ) {
   /**
    * 一句规模概览。
@@ -59,6 +61,7 @@ data class BackupCounts(
     if (chats > 0) add("$chats 个会话($messages 条消息)")
     if (memories > 0) add("$memories 条记忆")
     if (apiKeys > 0) add("$apiKeys 个模型配置")
+    if (profile > 0) add("你的个人资料")
   }.joinToString(" · ").ifEmpty { "没有内容" }
 
   fun toJson(): JSONObject = JSONObject().apply {
@@ -67,6 +70,7 @@ data class BackupCounts(
     put("messages", messages)
     put("memories", memories)
     put("apiKeys", apiKeys)
+    put("profile", profile)
   }
 
   companion object {
@@ -76,6 +80,7 @@ data class BackupCounts(
       messages = obj?.optInt("messages") ?: 0,
       memories = obj?.optInt("memories") ?: 0,
       apiKeys = obj?.optInt("apiKeys") ?: 0,
+      profile = obj?.optInt("profile") ?: 0,
     )
   }
 }
@@ -115,6 +120,9 @@ class BackupEnvelope(
  * 四类内容都是「可空」的:null 表示这份备份根本没包含它(而不是它有零条)。
  * [avatars] 是角色的头像图片原始字节,按角色 id 索引——本地文件路径换到别的机器就失效了,
  * 所以头像得跟着数据一起走,恢复时再落到新机器的 filesDir 下。
+ *
+ * [me] 是「我」自己的名片(昵称 / 签名 / 在线状态 / 头像图片):它不属于任何角色卡,
+ * 所以只有整包备份才有它,单独导出聊天记录 / 角色卡 / 模型配置时永远是 null。
  */
 class BackupPayload(
   val characters: List<User>? = null,
@@ -122,6 +130,7 @@ class BackupPayload(
   val memories: List<ImmediateMemoryState>? = null,
   val apiKeys: List<ApiKey>? = null,
   val avatars: Map<String, ByteArray> = emptyMap(),
+  val me: MeSnapshot? = null,
 ) {
   fun counts(): BackupCounts = BackupCounts(
     characters = characters?.size ?: 0,
@@ -129,6 +138,7 @@ class BackupPayload(
     messages = chats?.sumOf { it.msgs.size } ?: 0,
     memories = memories?.sumOf { it.summaries.size } ?: 0,
     apiKeys = apiKeys?.size ?: 0,
+    profile = if (me == null) 0 else 1,
   )
 }
 
@@ -214,6 +224,15 @@ object BackupFormat {
       list.forEach { key -> array.put(ApiKeyStore.keyToJson(key)) }
       put("apiKeys", array)
     }
+    // 「我」的名片:头像同样换成图片本身,恢复时再落到本机的 me_avatar.jpg
+    payload.me?.let { me ->
+      put("me", JSONObject().apply {
+        put("name", me.name)
+        put("signature", me.signature)
+        me.status?.let { put("status", it) }
+        me.avatar?.let { bytes -> put("avatar", Base64Codec.encode(bytes)) }
+      })
+    }
   }
 
   /**
@@ -252,6 +271,16 @@ object BackupFormat {
         array.optJSONObject(index)?.let { ApiKeyStore.keyFromJson(it) }
       }
     }
+    // 「我」的名片:老备份里没有这一段,缺失是正常的,不参与下面的「文件头与内容一致」检查
+    val me = obj.optJSONObject("me")?.let { json ->
+      MeSnapshot(
+        name = json.optString("name"),
+        signature = json.optString("signature"),
+        status = json.optString("status").takeIf { it.isNotEmpty() },
+        avatar = json.optString("avatar").takeIf { it.isNotEmpty() }
+          ?.let { encoded -> runCatching { Base64Codec.decode(encoded) }.getOrNull() },
+      ).takeIf { it.name.isNotBlank() || it.signature.isNotBlank() || it.avatar != null }
+    }
 
     // 文件头说有什么就得有什么:对不上直接判为损坏(空数组是合法的,比如删光聊天记录之后再导出)
     when (section) {
@@ -264,7 +293,7 @@ object BackupFormat {
         if (characters == null || chats == null || apiKeys == null) throw mismatch()
     }
 
-    return BackupPayload(characters, chats, memories, apiKeys, avatars)
+    return BackupPayload(characters, chats, memories, apiKeys, avatars, me)
   }
 
   private fun mismatch() = BackupFormatException("备份内容与文件头不一致")

@@ -229,8 +229,8 @@ object UsageExport {
 /**
  * 导出文件的落盘。
  *
- * 和开发者日志一样:优先写到用户目录下的文件夹(有全部文件权限时,文件管理器里直接能看到),
- * 没有权限就退回本应用的外部目录 —— 那里不需要任何权限,路径会原样告诉用户。
+ * 和开发者日志一样:优先写到当前保存目录(设定过的,或默认的 Download),
+ * 两个都不可写就退回本应用的外部目录 —— 那里不需要任何权限,路径会原样告诉用户。
  */
 object UsageExportFiles {
   const val DIR_NAME = "intersect-usage"
@@ -256,9 +256,11 @@ object UsageExportFiles {
 
   private fun candidateDirs(context: Context): List<File> {
     val dirs = mutableListOf<File>()
+    // 用户指定的目录(没设过就是 Download)优先于默认的共享存储根
+    OutputPathSetting.current(context)?.let { dirs.add(File(it, DIR_NAME)) }
     @Suppress("DEPRECATION")
     val shared = Environment.getExternalStorageDirectory()
-    if (shared != null && shared.canWrite()) dirs.add(File(shared, DIR_NAME))
+    if (shared != null && OutputPath.canWrite(shared)) dirs.add(File(shared, DIR_NAME))
     context.getExternalFilesDir(null)?.let { dirs.add(File(it, DIR_NAME)) }
     dirs.add(File(context.filesDir, DIR_NAME))
     return dirs

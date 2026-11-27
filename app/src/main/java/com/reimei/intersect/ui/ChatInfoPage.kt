@@ -34,7 +34,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.reimei.intersect.R
 import com.reimei.intersect.data.ApiKey
 import com.reimei.intersect.data.Chat
-import com.reimei.intersect.data.DawnAssistant
 import com.reimei.intersect.data.Msg
 import com.reimei.intersect.data.ModelNames
 import com.reimei.intersect.data.User
@@ -176,11 +175,19 @@ fun ChatInfoPage(
           textStyle = TextStyle(fontSize = 14.sp, color = AppTheme.colors.textPrimary),
           singleLine = true,
           cursorBrush = SolidColor(AppTheme.colors.iconCurrent),
+          // hint 恒在、只换文本:按空/非空切换树形会让 inner() 的节点在 measure 期间换父节点,
+          // 删到空时抛 IllegalStateException(与场景面板那个输入框同一个问题)。
           decorationBox = { inner ->
-            if (query.isEmpty()) {
-              Text("输入关键词", fontSize = 14.sp, color = AppTheme.colors.more)
+            Box {
+              inner()
+              Text(
+                if (query.isEmpty()) "输入关键词" else "",
+                fontSize = 14.sp,
+                color = AppTheme.colors.more,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
-            inner()
           }
         )
       }
@@ -216,17 +223,7 @@ fun ChatInfoPage(
         .clip(RoundedCornerShape(12.dp))
         .background(AppTheme.colors.listItem)
     ) {
-      if (DawnAssistant.isLocked(chat.friend.id)) {
-        // 内置角色不允许删除
-        Text(
-          "${DawnAssistant.NAME}是系统内置角色,不能删除",
-          Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-          fontSize = 14.sp,
-          color = AppTheme.colors.textSecondary
-        )
-      } else {
-        DangerRow("删除该好友", enabled = !confirmDelete) { confirmDelete = true }
-      }
+      DangerRow("删除该好友", enabled = !confirmDelete) { confirmDelete = true }
     }
   }
 
@@ -275,7 +272,8 @@ private fun MessageSearchItem(msg: Msg) {
         .padding(start = 10.dp)
     ) {
       Text(
-        if (msg.from.id == User.Me.id) "我" else msg.from.name,
+        // 系统输出(角色卡背景)不属于任何一方,搜索里也不该顶着「我」的名字
+        if (msg.system) "系统" else if (msg.from.id == User.Me.id) "我" else msg.from.name,
         fontSize = 12.sp,
         color = AppTheme.colors.textSecondary
       )

@@ -136,7 +136,7 @@ internal fun Context.acceptAgreement(prefs: SharedPreferences) {
 }
 
 /**
- * 撤销协议同意(入口在「我 → 隐私政策」页底部)。
+ * 撤销协议同意(入口在「设置 → 隐私政策」页底部)。
  *
  * 只清「已同意」这一个标记:角色、聊天记录、API KEY、用量账本、偏好设置全部原样保留。
  * 清掉之后 [isActivationCompleted] 立刻变为 false,下次打开应用会重新落在开屏协议页,

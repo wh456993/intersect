@@ -6,10 +6,11 @@ import android.content.SharedPreferences
 /**
  * 角色唯一 ID(UID)的分配:只给存储层用的编号,对用户不可见,和昵称 / 创建时间 / 签名都无关。
  *
- * 规律是一条直线:内置角色 intersect 固定占 [INTERSECT_UID](0),用户自己固定占 [ME_UID](1),
- * 其余角色从 [FIRST_FREE_UID](2)起按**创建顺序**逐个递增。号发出去就跟着角色记录走
- * ([User.uid]),于是备份 / 恢复 / 换机都带着它;删掉的角色号不回收(计数器只往前走),
- * 所以同一个角色永远是同一个号,不同角色不会撞号。
+ * 规律是一条直线:用户自己固定占 [ME_UID](0),角色从 [FIRST_FREE_UID](1)起按**创建顺序**
+ * 逐个递增。号发出去就跟着角色记录走([User.uid]),于是备份 / 恢复 / 换机都带着它;
+ * 删掉的角色号不回收(计数器只往前走),所以同一个角色永远是同一个号,不同角色不会撞号。
+ *
+ * 应用不再自带默认角色:第一张角色卡是用户自己建的,拿到的就是 [FIRST_FREE_UID]。
  *
  * 这里只管发号与计数器:每轮对话的记忆索引用它发出来的号(见 [MemoryStamp])。
  */
@@ -17,14 +18,11 @@ object UidStore {
   private const val PREFS = "uid_store"
   private const val KEY_NEXT = "next_uid"
 
-  /** 内置角色 intersect 的号,永远不变。 */
-  const val INTERSECT_UID = 0L
-
   /** 用户自己的号(「我」),每轮记忆索引里都记它。 */
-  const val ME_UID = 1L
+  const val ME_UID = 0L
 
-  /** 第一个可以发给角色的号:0 与 1 已经被上面两个占住。 */
-  const val FIRST_FREE_UID = 2L
+  /** 第一个可以发给角色的号:0 已经被「我」占住。 */
+  const val FIRST_FREE_UID = 1L
 
   /**
    * 发一个新号,并把计数器推到下一个。
@@ -55,7 +53,7 @@ object UidStore {
     }
   }
 
-  /** 计数器该给出的下一个号:低于 [FIRST_FREE_UID] 的值一律拉回起点,永远不发出 0 与 1。 */
+  /** 计数器该给出的下一个号:低于 [FIRST_FREE_UID] 的值一律拉回起点,永远不发出 0。 */
   internal fun nextFree(counter: Long): Long =
     if (counter < FIRST_FREE_UID) FIRST_FREE_UID else counter
 

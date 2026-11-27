@@ -42,12 +42,17 @@ import com.reimei.intersect.ui.theme.AppTheme
  * 输入栏底部面板里的一项。
  *
  * 图标两种来源:[iconRes] 是既有的 PNG 资源,也可以给一段 [icon] 自己画
- * (导演模式那个折线图就是用 [LineChartIcon] 现画的,不额外添一张图)。
+ * (指令帮助那张 Info 图标就是直接拿 material 的矢量图上的,不额外添一张图)。
  */
 class AttachEntry(
   val label: String,
   val iconRes: Int? = null,
   val icon: (@Composable () -> Unit)? = null,
+  /**
+   * 当前是否开着(如「深度思考」):图标与标签走主题色、图标底色也亮一格,
+   * 一眼看出现在的状态 —— 不再逼用户点开才知道。
+   */
+  val active: Boolean = false,
   val onClick: () -> Unit,
 )
 
@@ -61,9 +66,9 @@ private const val SHEET_COLUMNS = 4
  * 也就是键盘原本待的那块地方(微信 / QQ / Telegram 的「+」都是这个交互)。
  * 只负责摆放,不知道每一项是干什么的 —— 放哪些入口由调用方决定。
  *
- * 没给图标的项按 [LineChartIcon] 画(导演模式就是这么来的,不额外添一张 PNG)。
+ * 没给图标的项按 [LineChartIcon] 画(现画的折线图,不额外添一张 PNG)。
  * 底部让位(键盘 / 导航栏)由调用方 [com.reimei.intersect.ui.ChatBottomBar] 统一处理,
- * 这里只管内容,这样导演模式表单也能装进同一个容器。
+ * 这里只管内容,这样指令帮助表 / 场景表单也能装进同一个容器。
  */
 @Composable
 fun AttachSheet(entries: List<AttachEntry>) {
@@ -111,18 +116,22 @@ private fun AttachCell(entry: AttachEntry, modifier: Modifier = Modifier) {
       Modifier
         .size(52.dp)
         .clip(RoundedCornerShape(16.dp))
-        .background(AppTheme.colors.textFieldBackground),
+        .background(
+          if (entry.active) AppTheme.colors.iconCurrent.copy(alpha = 0.16f)
+          else AppTheme.colors.textFieldBackground
+        ),
       contentAlignment = Alignment.Center
     ) {
       val custom = entry.icon
       val res = entry.iconRes
+      val tint = if (entry.active) AppTheme.colors.iconCurrent else AppTheme.colors.textPrimary
       when {
         custom != null -> custom()
         res != null -> Icon(
           painterResource(res),
           contentDescription = entry.label,
           Modifier.size(24.dp),
-          tint = AppTheme.colors.textPrimary
+          tint = tint
         )
 
         else -> LineChartIcon(Modifier.size(26.dp))
@@ -132,7 +141,7 @@ private fun AttachCell(entry: AttachEntry, modifier: Modifier = Modifier) {
     Text(
       entry.label,
       fontSize = 12.sp,
-      color = AppTheme.colors.textSecondary,
+      color = if (entry.active) AppTheme.colors.iconCurrent else AppTheme.colors.textSecondary,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis
     )
@@ -140,7 +149,7 @@ private fun AttachCell(entry: AttachEntry, modifier: Modifier = Modifier) {
 }
 
 /**
- * 导演模式图标:一段简易折线图(左下 → 抬升 → 回落 → 右上),用 Canvas 画。
+ * 面板图标的默认形状:一段简易折线图(左下 → 抬升 → 回落 → 右上),用 Canvas 画。
  *
  * 为什么不加一张 PNG:图标的形状只由几个坐标点决定,画出来和资源的观感一致,
  * 又不用为两种主题各存一份图。
@@ -183,7 +192,11 @@ fun LineChartIcon(modifier: Modifier = Modifier, tint: Color = AppTheme.colors.t
 }
 
 /**
- * 导演模式面板:时间 / 地点 / 天气三个输入框 + 右下角保存。
+ * 场景面板:时间 / 地点 / 天气三个输入框 + 右下角保存。
+ *
+ * 入口是会话标题栏左上角那行好感度(原来挂在附件面板的「导演模式」上,
+ * 那个位置现在换成了指令帮助表)。**只有角色代入有这条入口**:本体代入没有剧情时钟,
+ * 时间就是系统时间,那行好感度不可点(见 `ConversationPage.ChatFavorLine`)。
  *
  * 它只是**填写界面**:解析与落账在 [com.reimei.intersect.data.time.SceneEditor] 与
  * [com.reimei.intersect.data.time.TimeAuthority] 那一侧,这里不判断合法性,
@@ -206,7 +219,7 @@ fun DirectorScenePanel(
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
-        "导演模式",
+        "场景",
         fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
         color = AppTheme.colors.textPrimary
@@ -288,14 +301,21 @@ private fun SceneFieldRow(
       cursorBrush = SolidColor(AppTheme.colors.textPrimary),
       textStyle = TextStyle(fontSize = 13.sp, color = AppTheme.colors.textPrimary),
       singleLine = true,
+      // 结构必须与「内容是否为空」无关:hint 恒在、只换文本。
+      // 早期按空/非空返回两棵不同的树(空时多包一层 Box),删到空那一刻 inner() 的布局节点
+      // 会被搬到新父节点下,Compose 在 measure 期间做坐标运算就抛
+      // IllegalStateException("LayoutCoordinate operations are only valid when isAttached is true")
+      // —— 用户看到的现象就是「把时间删完 App 闪退」。
       decorationBox = { inner ->
-        if (value.isEmpty()) {
-          Box {
-            Text(hint, fontSize = 13.sp, color = AppTheme.colors.textSecondary)
-            inner()
-          }
-        } else {
+        Box {
           inner()
+          Text(
+            if (value.isEmpty()) hint else "",
+            fontSize = 13.sp,
+            color = AppTheme.colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
     )

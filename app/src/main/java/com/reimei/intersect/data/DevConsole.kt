@@ -8,9 +8,9 @@ import org.json.JSONObject
  * 开发者控制台里的一条消息;[error] 为 true 时界面按错误样式显示(也不参与后续请求的上下文)。
  *
  * 每条消息都单独带一份编码([at] + [fromUid] + [toUid]):按「发送方 UID v 接收方 UID:
- * 精确到秒的时间」的规则生成,例 `(1v0:2026-11-07 20:42:31)` 表示用户(UID 1)发给内置角色
- * intersect(UID 0)的一条。号来自 [UidStore]:intersect 固定 0、用户固定 1,与记忆索引同一套。
- * 编码只用于本地展示与留存,不进请求报文。
+ * 精确到秒的时间」的规则生成,例 `(0v3:2026-11-07 20:42:31)` 表示用户(UID 0)发给控制台角色
+ * (UID 3)的一条。号来自 [UidStore]:用户固定 0,控制台角色占它自己的那一个号(见
+ * [DevConsoleStore.characterUid]),与记忆索引同一套。编码只用于本地展示与留存,不进请求报文。
  */
 data class DevMsg(
   val role: String,
@@ -24,36 +24,57 @@ data class DevMsg(
    * 0 表示「没有编码」——编码规则上线前存下的老消息,界面上就不显示那一行。
    */
   val at: Long = 0L,
-  /** 编码里的发送方 UID:用户发的固定 [UidStore.ME_UID],模型回的是 [UidStore.INTERSECT_UID]。 */
-  val fromUid: Long = UidStore.INTERSECT_UID,
+  /** 编码里的发送方 UID:用户发的固定 [UidStore.ME_UID],控制台角色回的是它自己的号。 */
+  val fromUid: Long = UidStore.ME_UID,
   /** 编码里的接收方 UID。 */
   val toUid: Long = UidStore.ME_UID,
+  /**
+   * 这一轮模型给的思考过程(`reasoning_content`)。
+   *
+   * null / 空串表示没有思考内容(没开思考,或服务商不返回这个字段)。控制台是调试窗口,
+   * 思考链和正文一样要能看见,所以它随消息落盘并显示在气泡里(见 [DevBubble]);
+   * 主聊天那边则由设置里的开关决定显不显示。
+   */
+  val thinking: String? = null,
 ) {
   /** 界面上显示的那一行编码;没有编码时间时为 null(老消息)。 */
   fun code(): String? =
     if (at <= 0L) null else "(${fromUid}v${toUid}:${TimeManager.formatSecond(at)})"
 
   companion object {
-    /** 用户发的一条:用户(UID 1)→ 内置角色 intersect(UID 0)。 */
-    fun me(text: String, time: String? = null, error: Boolean = false): DevMsg = DevMsg(
+    /** 用户发的一条:用户(UID 0)→ 控制台角色([peerUid])。 */
+    fun me(
+      text: String,
+      time: String? = null,
+      error: Boolean = false,
+      peerUid: Long,
+    ): DevMsg = DevMsg(
       role = "user",
       text = text,
       error = error,
       time = time,
       at = nowSecond(),
       fromUid = UidStore.ME_UID,
-      toUid = UidStore.INTERSECT_UID,
+      toUid = peerUid,
     )
 
-    /** 模型回的一条:内置角色 intersect(UID 0)→ 用户(UID 1);出错时的提示也走这一侧。 */
-    fun intersect(text: String, time: String? = null, error: Boolean = false): DevMsg = DevMsg(
+    /** 控制台角色回的一条:控制台角色([peerUid])→ 用户(UID 0);出错时的提示也走这一侧。 */
+    fun intersect(
+      text: String,
+      time: String? = null,
+      error: Boolean = false,
+      peerUid: Long,
+      /** 思考过程:`reasoning_content` 与正文分开带进来,气泡里折起来展示。 */
+      thinking: String? = null,
+    ): DevMsg = DevMsg(
       role = "assistant",
       text = text,
       error = error,
       time = time,
       at = nowSecond(),
-      fromUid = UidStore.INTERSECT_UID,
+      fromUid = peerUid,
       toUid = UidStore.ME_UID,
+      thinking = thinking,
     )
 
     /** 编码用的时间戳:秒级,和 [MemoryStamp.storedAt] 同一套单位。 */
@@ -74,6 +95,12 @@ data class DevExchange(
   val status: Int,
   val request: String,
   val response: String,
+  /**
+   * 这一轮的思考链(响应里的 `reasoning_content`),单独提出来给「报文」页单独一个框看。
+   *
+   * 原始响应里本来也有这一坨,但混在一整段 JSON 里不好读;空串表示这一轮没有思考内容。
+   */
+  val thinking: String = "",
 )
 
 /**
@@ -163,9 +190,9 @@ data class DevRequestConfig(
   /**
    * 把一家服务商的开关写法落到请求体上。
    *
-   * 三种情况都走这一个函数:
+   * 三种情况都走这一个函数(现在三家内置服务商都是第一种):
    * - 只有参数名:写参数(如 `enable_thinking: true`);
-   * - 只有模型:换模型(如 deepseek-flash ↔ deepseek-v4-pro),请求体其余字段不动;
+   * - 只有模型:换模型(如早期 DeepSeek 的 flash ↔ pro),请求体其余字段不动;
    * - 两样都有:先换模型再写参数。
    *
    * 关闭时 [DevParamSpec.off] 为 null 表示「把这个参数整条删掉」,不留 `false` 给服务端挑刺。
@@ -214,7 +241,7 @@ data class DevRequestConfig(
    * body 不是合法 JSON 对象时退化成「只有对话」的最小请求体。
    *
    * 角色设定排在 body 自带的 system 之后:代码框里写的是底子,角色是这一轮要演的那个人。
-   * 记忆使用规则接在角色设定后面,与主聊天([ChatService.systemWithMemory])同口径。
+   * 【记忆规则】接在角色设定后面,与主聊天([ChatService.systemWithMemory])同口径。
    *
    * [items] 是控制台自己的物品目录:和主聊天一样,用户消息里提到某件物品的名称时,
    * 就把它的名称与简介拼到话尾(见 [ChatService.injectItems]),模型才知道那是什么。
@@ -322,6 +349,10 @@ object DevConsoleStore {
   private const val KEY_CHAR_NAME = "character_name"
   private const val KEY_CHAR_ROLE = "character_role"
   private const val KEY_CHAR_PERSONALITY = "character_personality"
+  /** 控制台角色自己的唯一 ID(从 [UidStore] 发号);0 是「我」,不归角色。 */
+  private const val KEY_CHAR_UID = "character_uid"
+  /** 控制台角色的扮演模式:控制台不挂通讯录里的角色卡,模式和角色设定一样自己存一份。 */
+  private const val KEY_CHAR_MODE = "character_mode"
   private const val KEY_MESSAGES = "messages"
 
   /** 控制台聊天最多留多少条:调试记录,超出丢最旧的,不让 SharedPreferences 无限涨。 */
@@ -373,6 +404,32 @@ object DevConsoleStore {
       .apply()
   }
 
+  /**
+   * 控制台角色的唯一 ID:第一次进控制台时从 [UidStore] 发一个号并记住,之后一直是它。
+   *
+   * 控制台的角色不写进通讯录,但它有角色设定、物品目录与记忆,消息编码里也需要一个
+   * 「对方是谁」的号 —— 所以它和控制台里的东西一样,吃一个真实的号。
+   */
+  fun characterUid(context: Context): Long {
+    val prefs = prefsOf(context)
+    val saved = prefs.getLong(KEY_CHAR_UID, -1L)
+    if (saved >= UidStore.FIRST_FREE_UID) return saved
+    val uid = UidStore.nextUid(context)
+    prefs.edit().putLong(KEY_CHAR_UID, uid).commit()
+    return uid
+  }
+
+  /** 控制台角色的扮演模式;没存过时按本体代入(Self-insert)算。 */
+  fun loadMode(context: Context): RoleplayMode {
+    val raw = prefsOf(context).getString(KEY_CHAR_MODE, null)
+      ?: return RoleplayMode.SELF_INSERT
+    return RoleplayMode.fromName(raw)
+  }
+
+  fun saveMode(context: Context, mode: RoleplayMode) {
+    prefsOf(context).edit().putString(KEY_CHAR_MODE, mode.name).apply()
+  }
+
   private fun prefsOf(context: Context) =
     context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -411,6 +468,8 @@ object DevConsoleStore {
     put("role", msg.role)
     put("text", msg.text)
     put("error", msg.error)
+    // 思考链:与控制台一共只有这一份存盘,同样按上限截断(见 ChatStore.thinkingToStore)
+    ChatStore.thinkingToStore(msg.thinking)?.let { put("thinking", it) }
     msg.time?.let { put("time", it) }
     put("at", msg.at)
     put("fromUid", msg.fromUid)
@@ -428,8 +487,10 @@ object DevConsoleStore {
       time = obj.optString("time").takeIf { it.isNotEmpty() },
       // 没有 at 的就是编码规则之前存下的(其实不会有,留个兜底):at=0 时界面不显示编码
       at = obj.optLong("at", 0L),
-      fromUid = obj.optLong("fromUid", UidStore.INTERSECT_UID),
+      fromUid = obj.optLong("fromUid", UidStore.ME_UID),
       toUid = obj.optLong("toUid", UidStore.ME_UID),
+      // 思考链上线前存下的消息没有这个字段:读成 null,界面上不显示那一块
+      thinking = obj.optString("thinking").takeIf { it.isNotEmpty() },
     )
   }
 

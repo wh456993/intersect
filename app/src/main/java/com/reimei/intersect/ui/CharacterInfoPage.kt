@@ -75,10 +75,18 @@ fun CharacterInfoPage(
   title: String = "角色信息",
   onOpenIdentity: () -> Unit,
   onOpenMemory: () -> Unit,
+  onOpenSpaceManager: () -> Unit,
   onOpenItemManager: () -> Unit,
   onOpenWorldview: () -> Unit,
   onOpenBackground: () -> Unit,
   onOpenTimeManager: () -> Unit,
+  /**
+   * 打开这个角色的调试记录(Inspector)。
+   *
+   * null 表示**不显示这一行** —— 门禁(调试模式总闸)由调用方判断,
+   * 本页不做任何开关判断,也就不会出现「一行点进去是空的」。
+   */
+  onOpenInspector: (() -> Unit)? = null,
   onBack: () -> Unit,
 ) {
   BackHandler { onBack() }
@@ -149,7 +157,16 @@ fun CharacterInfoPage(
               )
             }
 
-            CharacterModule.SPACE -> ComingSoonRow("空间管理器")
+            // 空间拓扑在创建后才有地方存(按角色 id 落盘),草稿里先标一句创建后可用
+            CharacterModule.SPACE -> if (draft) {
+              ComingSoonRow("空间管理器", DRAFT_ONLY_NOTE)
+            } else {
+              CharacterEntryRow(
+                title = "空间管理器",
+                detail = "地点清单 · 设为当前地点 · 随行人数",
+                onClick = onOpenSpaceManager
+              )
+            }
 
             CharacterModule.ITEMS -> CharacterEntryRow(
               title = "物品管理器",
@@ -181,6 +198,17 @@ fun CharacterInfoPage(
             // 本体代入没有可改的时间:直接显示本机当前时刻
             CharacterModule.LOCAL_TIME -> TimeManagerRow(now)
           }
+        }
+
+        // 调试记录:不在任何模式的 modules 里(它不属于角色扮演能力),
+        // 只在调试模式总闸开着时由调用方传进来;草稿形态没有记录可看。
+        if (onOpenInspector != null && !draft) {
+          CharacterDivider()
+          CharacterEntryRow(
+            title = "调试记录",
+            detail = "只显示这个角色的请求 / 事件 / 记忆写入",
+            onClick = onOpenInspector
+          )
         }
       }
     }

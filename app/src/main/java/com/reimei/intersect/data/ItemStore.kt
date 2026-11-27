@@ -50,6 +50,7 @@ object ItemStore {
     put("id", item.id)
     put("name", item.name)
     put("description", item.description)
+    put("status", item.status)
   }
 
   private fun itemFromJson(obj: JSONObject): Item? {
@@ -58,6 +59,8 @@ object ItemStore {
       id = id,
       name = obj.optString("name"),
       description = obj.optString("description"),
+      // 老数据没有 status 字段:optString 给空串,行为与加字段之前一致
+      status = obj.optString("status"),
     )
   }
 }

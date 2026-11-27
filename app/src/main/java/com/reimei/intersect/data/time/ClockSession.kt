@@ -34,6 +34,16 @@ class ClockSession(
   fun transactions(): List<ClockTxLog> = authority.transactions()
 
   /**
+   * 从账本接管(不产生事务)。
+   *
+   * 给统一写入口([com.reimei.intersect.data.clock.UnifiedTimeAuthority])用:它每次写前
+   * 重新读盘,保证「读 → 改 → 写」不会基于别处已经改过的旧账本。
+   */
+  fun restore(ledger: ClockLedger) {
+    authority.restore(ledger)
+  }
+
+  /**
    * 执行一句导演话术(结构化 `/time ...` 或受限模板的自然语言)。
    *
    * @param atRound 当前轮次(写进事务日志,便于对照会话)。
@@ -57,9 +67,28 @@ class ClockSession(
       return DirectorOutcome(echo = parse.echo, applied = false, rejection = parse.reason)
     }
     val ok = parse as DirectorParse.Ok
+    return applyCommand(ok.command, atRound = atRound, operator = operator, echoPrefix = ok.echo)
+  }
+
+  /**
+   * 执行一条**已经解析好**的指令。
+   *
+   * 与 [command] 的区别只在于跳过解析:聊天框的 `<#30>`(`DirectorConsole`)与 `/time advance 30`
+   * (`DirectorParser`)是两套语法,但它们变出来的都是同一条 [DirectorCommand.Advance] ——
+   * 统一写入口让两条入口都走这里,事务、权限、回显口径才是同一套。
+   *
+   * @param echoPrefix 回显首行。省略时用指令自身的 [DirectorCommand.describe]。
+   */
+  fun applyCommand(
+    command: DirectorCommand,
+    atRound: Int = 0,
+    operator: TxOperator = TxOperator.DIRECTOR,
+    echoPrefix: String = command.describe(),
+  ): DirectorOutcome {
     return try {
-      val tx = authority.apply(ok.command, operator = operator, atRound = atRound)
-      DirectorOutcome(echo = "${ok.echo}\n${tx.summary()}", applied = true, tx = tx)
+      val tx = authority.apply(command, operator = operator, atRound = atRound)
+      // 回显首行可能是指令自述(与解析同源),第二行是事务摘要 —— 两行都是既有的文本口径
+      DirectorOutcome(echo = "${echoPrefix.ifBlank { tx.summary() }}\n${tx.summary()}", applied = true, tx = tx)
     } catch (e: ClockPermissionError) {
       // AI / 未授权调用方:返回拒绝结果而不是崩(界面要能显示「无权改时间」)
       DirectorOutcome(echo = "没有改时钟:${e.message}", applied = false, rejection = e.message)
