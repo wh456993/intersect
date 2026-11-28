@@ -6,24 +6,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,33 +55,18 @@ fun ItemManagerPage(
 ) {
   BackHandler { onBack() }
 
-  Column(
-    modifier
-      .fillMaxSize()
-      .blockTouchesThrough()
-      .background(AppTheme.colors.background)
+  ManagerListScaffold(
+    title = "物品管理器",
+    onBack = onBack,
+    isEmpty = items.isEmpty(),
+    emptyHint = { EmptyItemHint() },
+    footer = { AddItemButton(onClick = onAdd) },
+    modifier = modifier
   ) {
-    TitleBar(title = "物品管理器", onBack = onBack)
-    Box(
-      Modifier
-        .weight(1f)
-        .fillMaxWidth()
-    ) {
-      if (items.isEmpty()) {
-        EmptyItemHint()
-      } else {
-        LazyColumn(
-          Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-        ) {
-          items(items, key = { it.id }) { item ->
-            ItemRow(item = item, onDelete = { onDelete(item) })
-            Spacer(Modifier.height(8.dp))
-          }
-        }
-      }
+    items(items, key = { it.id }) { item ->
+      ItemRow(item = item, onDelete = { onDelete(item) })
+      Spacer(Modifier.height(8.dp))
     }
-    AddItemButton(onClick = onAdd)
   }
 }
 
@@ -217,48 +197,35 @@ fun AddItemPage(
   val trimmedName = name.trim()
   val canSave = trimmedName.isNotEmpty()
 
-  Column(
-    modifier
-      .fillMaxSize()
-      .blockTouchesThrough()
-      .background(AppTheme.colors.background)
+  ManagerFormScaffold(
+    title = "添加物品",
+    actionText = "完成",
+    actionEnabled = canSave,
+    onBack = onBack,
+    onAction = {
+      if (!canSave) return@ManagerFormScaffold
+      onSave(trimmedName, description.trim())
+    },
+    modifier = modifier
   ) {
-    EditTopBar(
-      title = "添加物品",
-      actionText = "完成",
-      actionEnabled = canSave,
-      onBack = onBack,
-      onAction = {
-        if (!canSave) return@EditTopBar
-        onSave(trimmedName, description.trim())
-      }
-    )
-
     Column(
       Modifier
-        .fillMaxSize()
-        .imePadding()
-        .verticalScroll(rememberScrollState())
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(AppTheme.colors.listItem)
     ) {
-      Column(
-        Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(AppTheme.colors.listItem)
-      ) {
-        ItemNameField(
-          label = "名称",
-          value = name,
-          onValueChange = { name = it }
-        )
-        ItemFormDivider()
-        ItemDescriptionField(
-          label = "简介",
-          value = description,
-          onValueChange = { description = it }
-        )
-      }
+      ItemNameField(
+        label = "名称",
+        value = name,
+        onValueChange = { name = it }
+      )
+      ItemFormDivider()
+      ItemDescriptionField(
+        label = "简介",
+        value = description,
+        onValueChange = { description = it }
+      )
     }
   }
 }

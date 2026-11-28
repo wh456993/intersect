@@ -6,26 +6,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,40 +68,25 @@ fun SpaceManagerPage(
 ) {
   BackHandler { onBack() }
 
-  Column(
-    modifier
-      .fillMaxSize()
-      .blockTouchesThrough()
-      .background(AppTheme.colors.background)
+  ManagerListScaffold(
+    title = "空间管理器",
+    onBack = onBack,
+    isEmpty = spaces.isEmpty(),
+    emptyHint = { EmptySpaceHint() },
+    footer = { AddSpaceButton(onClick = onAdd) },
+    modifier = modifier,
+    header = { CurrentLocationBar(currentName) }
   ) {
-    TitleBar(title = "空间管理器", onBack = onBack)
-    CurrentLocationBar(currentName)
-    Box(
-      Modifier
-        .weight(1f)
-        .fillMaxWidth()
-    ) {
-      if (spaces.isEmpty()) {
-        EmptySpaceHint()
-      } else {
-        LazyColumn(
-          Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-        ) {
-          items(spaces, key = { it.id }) { space ->
-            SpaceRow(
-              space = space,
-              isCurrent = space.name == currentName,
-              onSelect = { onSelect(space) },
-              onFollowers = { delta -> onFollowers(space, delta) },
-              onDelete = { onDelete(space) },
-            )
-            Spacer(Modifier.height(8.dp))
-          }
-        }
-      }
+    items(spaces, key = { it.id }) { space ->
+      SpaceRow(
+        space = space,
+        isCurrent = space.name == currentName,
+        onSelect = { onSelect(space) },
+        onFollowers = { delta -> onFollowers(space, delta) },
+        onDelete = { onDelete(space) },
+      )
+      Spacer(Modifier.height(8.dp))
     }
-    AddSpaceButton(onClick = onAdd)
   }
 }
 
@@ -340,52 +320,39 @@ fun AddSpacePage(
   val trimmedName = name.trim()
   val canSave = trimmedName.isNotEmpty()
 
-  Column(
-    modifier
-      .fillMaxSize()
-      .blockTouchesThrough()
-      .background(AppTheme.colors.background)
+  ManagerFormScaffold(
+    title = "添加空间",
+    actionText = "完成",
+    actionEnabled = canSave,
+    onBack = onBack,
+    onAction = {
+      if (!canSave) return@ManagerFormScaffold
+      error = if (onSave(trimmedName, description.trim())) null else "已有同名空间"
+    },
+    modifier = modifier
   ) {
-    EditTopBar(
-      title = "添加空间",
-      actionText = "完成",
-      actionEnabled = canSave,
-      onBack = onBack,
-      onAction = {
-        if (!canSave) return@EditTopBar
-        error = if (onSave(trimmedName, description.trim())) null else "已有同名空间"
-      }
-    )
-
     Column(
       Modifier
-        .fillMaxSize()
-        .imePadding()
-        .verticalScroll(rememberScrollState())
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(AppTheme.colors.listItem)
     ) {
-      Column(
-        Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 12.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(AppTheme.colors.listItem)
-      ) {
-        SpaceNameField(value = name, onValueChange = {
-          name = it
-          // 改了名字就把上一次的错误提示收起来
-          error = null
-        })
-        if (error != null) {
-          Text(
-            error!!,
-            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            fontSize = 12.sp,
-            color = AppTheme.colors.badge
-          )
-        }
-        SpaceFormDivider()
-        SpaceDescriptionField(value = description, onValueChange = { description = it })
+      SpaceNameField(value = name, onValueChange = {
+        name = it
+        // 改了名字就把上一次的错误提示收起来
+        error = null
+      })
+      if (error != null) {
+        Text(
+          error!!,
+          Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+          fontSize = 12.sp,
+          color = AppTheme.colors.badge
+        )
       }
+      SpaceFormDivider()
+      SpaceDescriptionField(value = description, onValueChange = { description = it })
     }
   }
 }
