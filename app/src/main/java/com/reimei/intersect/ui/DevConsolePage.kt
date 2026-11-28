@@ -1146,49 +1146,20 @@ private fun StagedRequestEditor(
         color = AppTheme.colors.badge
       )
     }
-    Row(
-      Modifier
-        .fillMaxWidth()
-        .navigationBarsPadding()
-        .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-      Box(
-        Modifier
-          .weight(1f)
-          .clip(RoundedCornerShape(10.dp))
-          .background(AppTheme.colors.listItem)
-          .clickable(onClick = onCancel)
-          .padding(vertical = 13.dp),
-        contentAlignment = Alignment.Center
-      ) {
-        Text("取消", fontSize = 16.sp, color = AppTheme.colors.textPrimary)
+    DialogActions(
+      cancelText = "取消",
+      confirmText = "发送",
+      onCancel = onCancel,
+      onConfirm = {
+        // 报文是要发给服务商的,发之前至少要是个 JSON 对象,否则只会拿回一个 400
+        if (runCatching { JSONObject(text) }.getOrNull() == null) {
+          error = "报文不是合法的 JSON 对象"
+        } else {
+          error = null
+          onSend(text)
+        }
       }
-      Spacer(Modifier.width(12.dp))
-      Box(
-        Modifier
-          .weight(1f)
-          .clip(RoundedCornerShape(10.dp))
-          .background(AppTheme.colors.iconCurrent)
-          .clickable {
-            // 报文是要发给服务商的,发之前至少要是个 JSON 对象,否则只会拿回一个 400
-            if (runCatching { JSONObject(text) }.getOrNull() == null) {
-              error = "报文不是合法的 JSON 对象"
-            } else {
-              error = null
-              onSend(text)
-            }
-          }
-          .padding(vertical = 13.dp),
-        contentAlignment = Alignment.Center
-      ) {
-        Text(
-          "发送",
-          fontSize = 16.sp,
-          fontWeight = FontWeight.Medium,
-          color = AppTheme.colors.listItem
-        )
-      }
-    }
+    )
   }
 }
 
@@ -2099,58 +2070,29 @@ private fun RequestEditor(
         color = AppTheme.colors.badge
       )
     }
-    Row(
-      Modifier
-        .fillMaxWidth()
-        .navigationBarsPadding()
-        .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-      Box(
-        Modifier
-          .weight(1f)
-          .clip(RoundedCornerShape(10.dp))
-          .background(AppTheme.colors.listItem)
-          .clickable {
-            draft = DevRequestConfig.defaultFor(provider)
-            error = null
-          }
-          .padding(vertical = 13.dp),
-        contentAlignment = Alignment.Center
-      ) {
-        Text("重置默认", fontSize = 16.sp, color = AppTheme.colors.textPrimary)
-      }
-      Spacer(Modifier.width(12.dp))
-      Box(
-        Modifier
-          .weight(1f)
-          .clip(RoundedCornerShape(10.dp))
-          .background(AppTheme.colors.iconCurrent)
-          .clickable {
-            val url = draft.url.trim()
-            val parsed = runCatching { JSONObject(draft.body) }.getOrNull()
-            when {
-              !(url.startsWith("http://") || url.startsWith("https://")) ->
-                error = "URL 必须以 http:// 或 https:// 开头"
+    DialogActions(
+      cancelText = "重置默认",
+      confirmText = "保存",
+      onCancel = {
+        draft = DevRequestConfig.defaultFor(provider)
+        error = null
+      },
+      onConfirm = {
+        val url = draft.url.trim()
+        val parsed = runCatching { JSONObject(draft.body) }.getOrNull()
+        when {
+          !(url.startsWith("http://") || url.startsWith("https://")) ->
+            error = "URL 必须以 http:// 或 https:// 开头"
 
-              parsed == null -> error = "请求体不是合法的 JSON 对象"
-              parsed.optString("model").isBlank() -> error = "请求体里缺少 model 字段"
-              else -> {
-                error = null
-                onSave(draft.copy(url = url))
-              }
-            }
+          parsed == null -> error = "请求体不是合法的 JSON 对象"
+          parsed.optString("model").isBlank() -> error = "请求体里缺少 model 字段"
+          else -> {
+            error = null
+            onSave(draft.copy(url = url))
           }
-          .padding(vertical = 13.dp),
-        contentAlignment = Alignment.Center
-      ) {
-        Text(
-          "保存",
-          fontSize = 16.sp,
-          fontWeight = FontWeight.Medium,
-          color = AppTheme.colors.listItem
-        )
+        }
       }
-    }
+    )
   }
 }
 
