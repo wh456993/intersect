@@ -6,11 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Icon
 import com.reimei.intersect.i18n.Text
@@ -61,33 +59,18 @@ fun ApiKeyListPage(
 ) {
   BackHandler { onBack() }
 
-  Column(
-    modifier
-      .fillMaxSize()
-      .blockTouchesThrough()
-      .background(AppTheme.colors.background)
+  ManagerListScaffold(
+    title = "API KEY 管理",
+    onBack = onBack,
+    isEmpty = keys.isEmpty(),
+    emptyHint = { EmptyApiKeyHint() },
+    footer = { AddApiKeyButton(onClick = onAdd) },
+    modifier = modifier
   ) {
-    TitleBar(title = "API KEY 管理", onBack = onBack)
-    Box(
-      Modifier
-        .weight(1f)
-        .fillMaxWidth()
-    ) {
-      if (keys.isEmpty()) {
-        EmptyApiKeyHint()
-      } else {
-        LazyColumn(
-          Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-        ) {
-          items(keys, key = { it.id }) { apiKey ->
-            ApiKeyRow(apiKey) { onEdit(apiKey) }
-            Spacer(Modifier.height(8.dp))
-          }
-        }
-      }
+    items(keys, key = { it.id }) { apiKey ->
+      ApiKeyRow(apiKey) { onEdit(apiKey) }
+      Spacer(Modifier.height(8.dp))
     }
-    AddApiKeyButton(onClick = onAdd)
   }
 }
 
@@ -348,92 +331,80 @@ fun ApiKeyEditPage(
     }
   }
 
-  Column(
-    modifier
-      .fillMaxSize()
-      .blockTouchesThrough()
-      .background(AppTheme.colors.background)
+  ManagerFormScaffold(
+    title = if (original == null) "添加 API KEY" else "修改 API KEY",
+    actionText = "完成",
+    actionEnabled = canSave,
+    onBack = onBack,
+    onAction = {
+      if (!canSave) return@ManagerFormScaffold
+      onSave(trimmedName, trimmedModel, trimmedUrl, trimmedKey)
+    },
+    modifier = modifier
   ) {
-    EditTopBar(
-      title = if (original == null) "添加 API KEY" else "修改 API KEY",
-      actionText = "完成",
-      actionEnabled = canSave,
-      onBack = onBack,
-      onAction = {
-        if (!canSave) return@EditTopBar
-        onSave(trimmedName, trimmedModel, trimmedUrl, trimmedKey)
-      }
-    )
     Column(
       Modifier
-        .fillMaxSize()
-        .imePadding()
-        .verticalScroll(rememberScrollState())
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(AppTheme.colors.listItem)
     ) {
-      Column(
+      ProfileEditRow(
+        label = "名称",
+        value = name,
+        hint = if (name.length > ApiKey.NAME_MAX) "最多 ${ApiKey.NAME_MAX} 个字符" else "",
+        hintColor = AppTheme.colors.badge,
+        maxLength = ApiKey.NAME_MAX,
+        onValueChange = { name = it }
+      )
+      FormDivider()
+      ModelSelectRow(model = model, onClick = { pickerVisible = true })
+      FormDivider()
+      ProfileEditRow(
+        label = "URL",
+        value = url,
+        hint = if (url.isNotEmpty() && !urlOk) "必须以 http:// 或 https:// 开头" else "",
+        hintColor = AppTheme.colors.badge,
+        maxLength = 200,
+        onValueChange = {
+          url = it
+          // 换了服务商,之前拉到的模型列表也不再属于这个地址
+          invalidateProbe(keepModels = false)
+        }
+      )
+      FormDivider()
+      SecretKeyRow(
+        value = key,
+        hint = if (key.isNotEmpty() && !keyOk) "至少 ${ApiKey.KEY_MIN} 个字符" else "",
+        hintColor = AppTheme.colors.badge,
+        onValueChange = {
+          key = it
+          invalidateProbe()
+        }
+      )
+    }
+
+    ConnectionTestCard(
+      enabled = urlOk && keyOk,
+      testing = testing,
+      cancelled = testCancelled,
+      seconds = testSeconds,
+      result = testResult,
+      onClick = { runTest() }
+    )
+
+    if (onDelete != null) {
+      Box(
         Modifier
           .fillMaxWidth()
           .padding(horizontal = 12.dp)
           .clip(RoundedCornerShape(12.dp))
           .background(AppTheme.colors.listItem)
+          .clickable { confirmDelete = true }
+          .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center
       ) {
-        ProfileEditRow(
-          label = "名称",
-          value = name,
-          hint = if (name.length > ApiKey.NAME_MAX) "最多 ${ApiKey.NAME_MAX} 个字符" else "",
-          hintColor = AppTheme.colors.badge,
-          maxLength = ApiKey.NAME_MAX,
-          onValueChange = { name = it }
-        )
-        FormDivider()
-        ModelSelectRow(model = model, onClick = { pickerVisible = true })
-        FormDivider()
-        ProfileEditRow(
-          label = "URL",
-          value = url,
-          hint = if (url.isNotEmpty() && !urlOk) "必须以 http:// 或 https:// 开头" else "",
-          hintColor = AppTheme.colors.badge,
-          maxLength = 200,
-          onValueChange = {
-            url = it
-            // 换了服务商,之前拉到的模型列表也不再属于这个地址
-            invalidateProbe(keepModels = false)
-          }
-        )
-        FormDivider()
-        SecretKeyRow(
-          value = key,
-          hint = if (key.isNotEmpty() && !keyOk) "至少 ${ApiKey.KEY_MIN} 个字符" else "",
-          hintColor = AppTheme.colors.badge,
-          onValueChange = {
-            key = it
-            invalidateProbe()
-          }
-        )
-      }
-
-      ConnectionTestCard(
-        enabled = urlOk && keyOk,
-        testing = testing,
-        cancelled = testCancelled,
-        seconds = testSeconds,
-        result = testResult,
-        onClick = { runTest() }
-      )
-
-      if (onDelete != null) {
-        Box(
-          Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(AppTheme.colors.listItem)
-            .clickable { confirmDelete = true }
-            .padding(vertical = 14.dp),
-          contentAlignment = Alignment.Center
-        ) {
-          Text("删除这条 API KEY", fontSize = 16.sp, color = AppTheme.colors.badge)
-        }
+        Text("删除这条 API KEY", fontSize = 16.sp, color = AppTheme.colors.badge)
       }
     }
   }
