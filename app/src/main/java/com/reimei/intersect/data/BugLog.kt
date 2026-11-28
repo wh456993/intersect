@@ -126,15 +126,13 @@ object BugLog {
     val chunks = mutableListOf<String>()
     for (file in all.asReversed()) {
       if (budget <= 0) break
-      val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
-      val bytes = text.toByteArray(Charsets.UTF_8).size
-      if (bytes <= budget) {
+      if (file.length() <= budget) {
+        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
         chunks.add(text)
-        budget -= bytes
+        budget -= text.toByteArray(Charsets.UTF_8).size
       } else {
-        // 这个文件只留尾部:按字符近似切(UTF-8 中文 3 字节,留点余量)
-        val keep = (budget / 3).toInt().coerceAtLeast(0)
-        chunks.add(if (keep <= 0) "" else text.takeLast(keep).substringAfter('\n'))
+        // 这个文件只留尾部:按行边界截,报告里第一行不会是半句话
+        chunks.add(LineFile.readTail(file, budget))
         budget = 0
       }
     }
@@ -157,23 +155,15 @@ object BugLog {
     val base = dir ?: return
     synchronized(lock) {
       runCatching {
-        base.mkdirs()
-        val file = File(base, CURRENT_NAME)
-        val bytes = line.toByteArray(Charsets.UTF_8)
-        if (file.length() + bytes.size > MAX_FILE_BYTES) rotate(base)
-        file.appendBytes(bytes)
+        LineFile.append(
+          File(base, CURRENT_NAME),
+          line,
+          MAX_FILE_BYTES.toLong(),
+          Overflow.RotateCopies,
+          MAX_HISTORY
+        )
       }.onFailure { Log.w(TAG, "写日志失败: ${it.message}") }
     }
-  }
-
-  /** 滚动:`.3` 删掉,`.2 → .3`,`current → .1`。 */
-  private fun rotate(base: File) {
-    File(base, "$CURRENT_NAME.$MAX_HISTORY").delete()
-    for (index in MAX_HISTORY - 1 downTo 1) {
-      val from = File(base, "$CURRENT_NAME.$index")
-      if (from.isFile) from.renameTo(File(base, "$CURRENT_NAME.${index + 1}"))
-    }
-    File(base, CURRENT_NAME).renameTo(File(base, "$CURRENT_NAME.1"))
   }
 
   /**

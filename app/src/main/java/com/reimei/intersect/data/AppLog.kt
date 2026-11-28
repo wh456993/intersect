@@ -91,9 +91,7 @@ object AppLog {
     }
     synchronized(lock) {
       runCatching {
-        file.parentFile?.mkdirs()
-        if (file.length() + line.toByteArray(Charsets.UTF_8).size > MAX_BYTES) trim(file)
-        file.appendText(line, Charsets.UTF_8)
+        LineFile.append(file, line, MAX_BYTES.toLong(), Overflow.TrimHalf)
       }
     }
   }
@@ -233,15 +231,5 @@ object AppLog {
   private fun linesOf(file: File): List<String> {
     if (!file.isFile) return emptyList()
     return runCatching { file.readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
-  }
-
-  /** 写满上限:保留后半段(按行边界切,不会留下半行)。 */
-  private fun trim(file: File) {
-    runCatching {
-      val text = file.readText(Charsets.UTF_8)
-      val keepChars = text.length / 2
-      val cut = text.indexOf('\n', keepChars).let { if (it < 0) text.length else it + 1 }
-      file.writeText(text.substring(cut), Charsets.UTF_8)
-    }
   }
 }
