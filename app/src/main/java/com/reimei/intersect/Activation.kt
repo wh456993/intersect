@@ -1,11 +1,8 @@
 package com.reimei.intersect
 
-import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,19 +29,19 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.reimei.intersect.ui.AgreementDocument
+import com.reimei.intersect.ui.BatteryConfirmDialog
 import com.reimei.intersect.ui.HomeShell
 import com.reimei.intersect.ui.LangButton
 import com.reimei.intersect.ui.LanguagePage
+import com.reimei.intersect.ui.PermissionTasksState
 import com.reimei.intersect.ui.SlideOverlay
 import com.reimei.intersect.ui.findActivity
+import com.reimei.intersect.ui.rememberPermissionTasks
 import com.reimei.intersect.ui.theme.AppTheme
 import com.reimei.intersect.ui.theme.white
 
@@ -116,93 +113,16 @@ private fun ActivationFlow(
     )
   )
 
-  // 每次从系统授权页返回都重新校验一遍,已授权的项自动打勾
-  var checkStamp by remember { mutableStateOf(0) }
-  // 刚打开过电池设置页,回来后若仍检测不到就请用户确认一下
-  var awaitingBatteryReturn by remember { mutableStateOf(false) }
-  var showBatteryConfirm by remember { mutableStateOf(false) }
+  // 权限任务表的状态与跳转:与「设置 → 权限」页共用同一份
+  val tasks = rememberPermissionTasks(prefs)
   var showSkipConfirm by remember { mutableStateOf(false) }
   // 语言选择页:右上角小地球点开的就是它,和「设置 → 界面语言」同一页
   var showLanguage by remember { mutableStateOf(false) }
 
-  val lifecycleOwner = LocalLifecycleOwner.current
-  DisposableEffect(lifecycleOwner) {
-    val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) {
-        checkStamp++
-        if (awaitingBatteryReturn) {
-          awaitingBatteryReturn = false
-          // MIUI / 澎湃 OS 的省电策略读不到,检测不到时让用户自己确认
-          if (!context.isIgnoringBatteryOptimizations() && !context.isBatteryConfirmed(prefs)) {
-            showBatteryConfirm = true
-          }
-        }
-      }
-    }
-    lifecycleOwner.lifecycle.addObserver(observer)
-    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-  }
-
-  val doneStates = remember(checkStamp) {
-    PermTask.entries.map { context.isTaskDone(prefs, it) }
-  }
-  val allDone = doneStates.all { it }
-  val unfinished = doneStates.count { !it }
-
-  val notificationLauncher = rememberLauncherForActivityResult(
-    ActivityResultContracts.RequestPermission()
-  ) { granted ->
-    checkStamp++
-    // 用户拒绝、或系统根本没弹窗(旧 targetSdk)时,直接落到通知设置页
-    if (!granted && !context.notificationsEnabled()) {
-      context.launchTaskGuide(prefs, PermTask.Notifications)
-    }
-  }
-
-  val guide: (PermTask) -> Unit = { task ->
-    when {
-      // 只有 targetSdk >= 33 的应用才能用运行时弹窗,否则弹不出来也没提示
-      task == PermTask.Notifications && context.canRequestNotificationPermission() ->
-        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-
-      task == PermTask.Notifications -> context.launchTaskGuide(prefs, task)
-
-      task == PermTask.Battery -> {
-        // 去电池页时挂上标记,回来才能知道该不该问用户「已经开启了吗」
-        if (context.launchTaskGuide(prefs, task)) {
-          awaitingBatteryReturn = true
-        } else {
-          // 这台机器没有可打开的相关页面,直接请用户确认
-          showBatteryConfirm = true
-        }
-      }
-
-      else -> context.launchTaskGuide(prefs, task)
-    }
-    checkStamp++
-  }
-
-  if (showBatteryConfirm) {
-    AlertDialog(
-      onDismissRequest = { showBatteryConfirm = false },
-      title = { Text("已经开启电池无限制了吗?") },
-      confirmButton = {
-        TextButton(onClick = {
-          context.confirmBatteryUnrestricted(prefs)
-          showBatteryConfirm = false
-          checkStamp++
-        }) { Text("已开启") }
-      },
-      dismissButton = {
-        TextButton(onClick = { showBatteryConfirm = false }) { Text("还没开启") }
-      }
-    )
-  }
-
   if (showSkipConfirm) {
     AlertDialog(
       onDismissRequest = { showSkipConfirm = false },
-      title = { Text("还有 $unfinished 项未开启") },
+      title = { Text("还有 ${tasks.unfinished} 项未开启") },
       confirmButton = {
         TextButton(onClick = {
           showSkipConfirm = false
@@ -230,14 +150,14 @@ private fun ActivationFlow(
 
       PermissionPage(
         Modifier.graphicsLayer { translationX = (1f - pageOffset) * widthPx },
-        doneStates = doneStates,
-        allDone = allDone,
-        onTaskClick = guide,
+        tasks = tasks,
         onNext = {
-          if (allDone) onFinished() else showSkipConfirm = true
+          if (tasks.allDone) onFinished() else showSkipConfirm = true
         }
       )
     }
+
+    BatteryConfirmDialog(tasks)
 
     // 第一次打开应用就能换语言:右上角一个小地球,点开是语言选择页(不用先走完授权)。
     // 两页共用这一个按钮,翻页时它不跟着横向位移。
@@ -305,9 +225,7 @@ private fun AgreementPage(modifier: Modifier, onNext: () -> Unit) {
 @Composable
 private fun PermissionPage(
   modifier: Modifier,
-  doneStates: List<Boolean>,
-  allDone: Boolean,
-  onTaskClick: (PermTask) -> Unit,
+  tasks: PermissionTasksState,
   onNext: () -> Unit
 ) {
   Box(modifier.fillMaxSize()) {
@@ -326,11 +244,11 @@ private fun PermissionPage(
         color = AppTheme.colors.textPrimary
       )
       Spacer(Modifier.height(28.dp))
-      PermTask.entries.forEachIndexed { index, task ->
+      PermTask.entries.forEach { task ->
         PermissionTaskRow(
           task = task,
-          done = doneStates.getOrElse(index) { false },
-          onClick = { onTaskClick(task) }
+          done = tasks.doneStates[task] == true,
+          onClick = { tasks.onGuide(task) }
         )
         Spacer(Modifier.height(12.dp))
       }
@@ -347,7 +265,7 @@ private fun PermissionPage(
       horizontalAlignment = Alignment.CenterHorizontally
     ) {
       Text(
-        text = if (allDone) "已完成全部授权" else "可稍后再授权",
+        text = if (tasks.allDone) "已完成全部授权" else "可稍后再授权",
         fontSize = 12.sp,
         color = AppTheme.colors.textSecondary
       )
