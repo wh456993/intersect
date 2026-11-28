@@ -25,7 +25,6 @@ data class FieldSpec(
 )
 
 data class ContractSchema(val name: String, val fields: List<FieldSpec>) {
-  val requiredFields: List<FieldSpec> get() = fields.filter { it.required }
 }
 
 /** 时间事件的种类 —— 注入层与事务层共用同一套词。 */

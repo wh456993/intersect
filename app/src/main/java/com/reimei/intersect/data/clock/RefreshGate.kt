@@ -30,9 +30,6 @@ object RefreshGate {
     return currentTime - lastRefreshTime >= intervalMillis
   }
 
-  /** 这次放行之后下一个刷新点(给调度与文案用)。 */
-  fun nextRefreshAt(lastRefreshTime: Long, intervalMillis: Long = REFRESH_INTERVAL_MILLIS): Long =
-    lastRefreshTime + intervalMillis
 
   /** 从 [lastRefreshTime] 到 [currentTime] 之间跨过了几个间隔(0 表示没跨过)。 */
   fun elapsedIntervals(

@@ -1,6 +1,5 @@
 package com.reimei.intersect.data.world
 
-import com.reimei.intersect.data.Item
 import com.reimei.intersect.data.clock.TimeState
 
 /**
@@ -39,8 +38,6 @@ data class WorldState(
   val statusTags: List<String>,
   val timeState: TimeState,
 ) {
-  /** 状态是否已经见底(界面据此标红)。 */
-  val isCritical: Boolean get() = hp <= CRITICAL_HP || hunger >= CRITICAL_HUNGER
 
   /** 换地点(只改地点字段;空间拓扑由 [SpaceManager] 维护)。 */
   fun at(location: String): WorldState = copy(location = location.trim())

@@ -102,12 +102,6 @@ object TimeInject {
   fun directorEventBlock(patch: DirectorPatch): InjectBlock =
     InjectBlock(InjectSegment.DIRECTOR_EVENT, DirectorEvents.format(patch))
 
-  /** T3.3 / T4.4 总结块:正文 + 末尾元数据(**元数据在末尾、不前置**)。 */
-  fun summaryBlocks(summaryText: String, meta: SummaryMeta): List<InjectBlock> = listOf(
-    InjectBlock(InjectSegment.SUMMARY, summaryText.trim()),
-    InjectBlock(InjectSegment.SUMMARY_META, meta.format()),
-  )
-
   /** 总结块 + 元数据拼在一起的文本(顺序固定:正文在前、元数据贴尾)。 */
   fun formatSummaryWithMetadata(summaryText: String, meta: SummaryMeta): String =
     summaryText.trim() + "\n" + meta.format()
@@ -150,8 +144,6 @@ class TempTimeFactStore(private val logger: TimeLogger = TimeLogs.sink) {
   fun peek(): String? = fact
 
   fun isEmpty(): Boolean = fact == null
-
-  val roundOfHeld: Int get() = issuedRound
 
   fun clear() {
     fact = null

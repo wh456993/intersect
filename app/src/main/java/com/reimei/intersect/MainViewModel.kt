@@ -72,17 +72,13 @@ import com.reimei.intersect.data.world.ItemManager
 import com.reimei.intersect.data.world.PreModelConfig
 import com.reimei.intersect.data.world.PreModelEngine
 import com.reimei.intersect.data.world.PreModelTrigger
-import com.reimei.intersect.data.world.ProposalResult
 import com.reimei.intersect.data.world.SemanticMapper
 import com.reimei.intersect.data.world.Space
 import com.reimei.intersect.data.world.SpaceManager
 import com.reimei.intersect.data.world.SpaceStore
-import com.reimei.intersect.data.world.WorldProposal
-import com.reimei.intersect.data.world.WorldProposalRules
 import com.reimei.intersect.data.world.WorldState
 import com.reimei.intersect.data.world.WorldStore
 import com.reimei.intersect.data.world.WorldTick
-import com.reimei.intersect.i18n.t
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlinx.coroutines.Dispatchers
@@ -1603,62 +1599,6 @@ class MainViewModel : ViewModel() {
   }
 
   /**
-   * 模块 2.4 —— 前置模型初始化:让模型给出初始地点 / 物品 / 气象 / 纪元时间,
-   * 然后分别灌进 [ItemManager]、[SpaceManager]、时钟与 [WorldState]。
-   *
-   * P1 新增两道门:
-   * 1. **前置模型关闭时不发请求**(出厂就是关闭):返回 false,一次网络都不发;
-   * 2. **不会自动调**:创建角色那条路不调本方法 —— 只有显式要求初始化世界时才走。
-   *
-   * 失败自动降级([PreModelEngine.generate] 不抛):[onDone] 的 false 表示用的是默认初始状态。
-   */
-  fun initializeWorld(
-    context: Context,
-    chat: Chat,
-    initialPrompt: String,
-    onDone: (Boolean) -> Unit = {},
-  ) {
-    val appContext = context.applicationContext
-    // 默认关闭:没启用前置模型就一律不发(避免创建角色时凭空产生一次付费请求)
-    if (!PreModelConfig.enabled) {
-      onDone(false)
-      return
-    }
-    val apiKey = preModelApiKey(chat)
-    if (apiKey == null) {
-      onDone(false)
-      return
-    }
-    val friendId = chat.friend.id
-    viewModelScope.launch {
-      val blueprint = PreModelEngine.generate(
-        initialPrompt = initialPrompt,
-        now = clockAuthority.currentTimeMillis(),
-      ) { prompt -> ChatService.askOnce(apiKey, prompt, PreModelEngine.TEMPERATURE) }
-        .getOrNull()
-      if (blueprint == null) {
-        onDone(false)
-        return@launch
-      }
-      // 纪元时间 / 气象 / 纪年必须先灌进时钟本体:世界状态里的 timeState 只是时钟的快照,
-      // 下一次 refreshWorld 会拿时钟覆写它 —— 不写进时钟,模型给的初始时间与天气就白解析了。
-      clockAuthority.setEra(blueprint.eraName)
-      if (!blueprint.degraded) clockAuthority.setTime(blueprint.timeMillis)
-      val (items, spaces, state) = PreModelEngine.apply(blueprint, clockAuthority.snapshot())
-      itemManager = items
-      spaceManager = spaces
-      world = state
-      worldFriendId = friendId
-      // 初始化是显式意图:把模型给的物品清单写进磁盘(此时物品管理器页尚未参与)
-      ItemStore.save(appContext, friendId, items.all())
-      // 空间拓扑同理:前置模型给的初始地点同样要落盘
-      SpaceStore.save(appContext, friendId, spaces.topology())
-      persistWorld(appContext, chat)
-      onDone(!blueprint.degraded)
-    }
-  }
-
-  /**
    * 模块 2.3 —— 注入给模型的世界状态块。
    *
    * 拼装走 [ContextInjector],那里做了两道「不许出现阿拉伯数字」的保险;
@@ -1688,79 +1628,6 @@ class MainViewModel : ViewModel() {
    */
   private fun preModelApiKey(chat: Chat): ApiKey? =
     PreModelConfig.apiKeyId?.let { id -> apiKeys.firstOrNull { it.id == id } } ?: apiKeyOf(chat)
-
-  /**
-   * 本轮结束之后要不要跑一次前置分析,要就在**独立协程**里跑。
-   *
-   * 三条纪律:
-   * 1. 关闭 / 没 KEY / 没到间隔 → 直接返回,一次请求都不发([PreModelTrigger] 是唯一判定处);
-   * 2. 在自己 `viewModelScope.launch` 里跑,**不阻塞主聊天**(回复已经落地了才轮到它);
-   * 3. 失败静默降级(只记 [BugLog]),主聊天完全不受影响,下一次按配置再来。
-   *
-   * 结果只影响**下一轮**注入:本轮早已发出去的报文不会因为分析慢而变化。
-   */
-  private fun maybeRunPreModel(context: Context, chat: Chat, atRound: Int) {
-    val appContext = context.applicationContext
-    val friendId = chat.friend.id
-    val apiKey = preModelApiKey(chat)
-    if (!PreModelTrigger.shouldRun(
-        mode = PreModelConfig.mode,
-        intervalRounds = PreModelConfig.intervalRounds,
-        atRound = atRound,
-        lastRound = preModelRound[friendId],
-        hasApiKey = apiKey != null,
-      )
-    ) {
-      return
-    }
-    if (apiKey == null) return
-    // 只带尾部几条 + 已登记的地点清单:prompt 大小可控,模型也不会凭空造地名
-    val recent = chat.msgs.filterNot { it.system }.takeLast(PRE_MODEL_CONTEXT_MESSAGES)
-      .joinToString("\n") { msg ->
-        "${if (msg.from === User.Me) "我" else chat.friend.name}:${msg.text.trim()}"
-      }
-    val known = SpaceStore.load(appContext, friendId).map { it.name }
-    viewModelScope.launch {
-      val proposal = PreModelEngine.propose(recent, known) { prompt ->
-        ChatService.askOnce(apiKey, prompt, PreModelEngine.TEMPERATURE)
-      } ?: return@launch
-      if (commitWorldProposal(appContext, chat, proposal)) preModelRound[friendId] = atRound
-    }
-  }
-
-  /**
-   * 提交一份世界状态提案:**程序校验 → 只写世界状态(单点落盘)**。
-   *
-   * 前置模型不能直接成为事实:地点必须在已登记的空间里、名字不带数字、数值夹紧,
-   * 校验不过就一个字都不写(只记一条日志)。真正落盘仍然只走 [WorldStore] 这唯一一条路。
-   */
-  private fun commitWorldProposal(context: Context, chat: Chat, raw: WorldProposal): Boolean {
-    val friendId = chat.friend.id
-    // 分析期间可能已经切了会话:别把 A 的提案写进 B 的世界
-    if (worldFriendId != friendId) return false
-    val current = world ?: return false
-    val topology = SpaceStore.load(context, friendId).map { it.name }.toSet()
-    when (val check = WorldProposalRules.validate(raw, topology)) {
-      is ProposalResult.Reject -> { BugLog.log("前置模型", "提案未采纳:${check.reason}"); return false }
-      is ProposalResult.Ok -> {
-        check.warnings.forEach { BugLog.log("前置模型", it) }
-        var next = current
-        check.proposal.location?.let { name ->
-          spaceManager.changeLocation(name)
-          SpaceStore.save(context, friendId, spaceManager.topology())
-          next = next.at(name)
-        }
-        next = restate(
-          next,
-          hp = WorldState.clamp(current.hp + check.proposal.hpDelta),
-          hunger = WorldState.clamp(current.hunger + check.proposal.hungerDelta),
-        )
-        world = next
-        WorldStore.save(context, friendId, next)
-        return true
-      }
-    }
-  }
 
   /**
    * 模块 3.2 —— 执行一条导演指令。
@@ -2060,17 +1927,6 @@ class MainViewModel : ViewModel() {
     return result.rejection
   }
 
-  /** 按 `tx_id` 回滚一次时钟写操作(T5.4),返回新的事务日志摘要;失败返回原因。 */
-  fun rollbackClock(context: Context, friendId: String, txId: String): String {
-    val result = unifiedTime(context.applicationContext, friendId).rollback(txId, atRound = 0)
-    clockNotice = if (result.applied) {
-      "已回滚 $txId:${TimeFallback.exactLabel(result.after.clock)}"
-    } else {
-      result.echo
-    }
-    return clockNotice!!
-  }
-
   /**
    * 删除若干条消息并落盘。
    *
@@ -2153,8 +2009,5 @@ class MainViewModel : ViewModel() {
      * 想测的总结链路早就测完了。
      */
     const val MAX_FAKE_ROUNDS = 200
-
-    /** 前置模型的提案 prompt 最多带最近多少条消息(只取尾部,避免请求被撑大)。 */
-    const val PRE_MODEL_CONTEXT_MESSAGES = 8
   }
 }

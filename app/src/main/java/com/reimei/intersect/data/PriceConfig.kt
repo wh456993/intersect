@@ -109,9 +109,6 @@ data class PriceConfig(
   val currencySymbol: String
     get() = if (displayCurrency == Pricing.CURRENCY_USD) "$" else "¥"
 
-  /** 设置页要列出来的模型:内置预设 ∪ 流水里真实出现过的。 */
-  fun knownModels(usedModels: List<String>): List<String> =
-    (Pricing.DEFAULT_PRICES.keys + usedModels + overrides.keys).filter { it.isNotBlank() }.distinct()
 }
 
 /** 价格配置的读写与「按新单价重算历史」。 */
@@ -200,8 +197,7 @@ object PriceConfigStore {
     return rows.size
   }
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 
   private fun toJson(config: PriceConfig): JSONObject = JSONObject().apply {
     put("usdToCny", config.usdToCny)

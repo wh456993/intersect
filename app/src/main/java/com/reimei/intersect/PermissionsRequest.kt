@@ -120,10 +120,6 @@ internal fun Context.isTaskDone(prefs: SharedPreferences, task: PermTask): Boole
 internal fun Context.allTasksDone(prefs: SharedPreferences): Boolean =
   PermTask.entries.all { isTaskDone(prefs, it) }
 
-internal fun Context.unfinishedTaskCount(prefs: SharedPreferences): Int =
-  PermTask.entries.count { !isTaskDone(prefs, it) }
-
-/** 协议已确认,且四项授权都拿到(或用户明确选了稍后),就不再走激活流程。 */
 internal fun Context.isActivationCompleted(prefs: SharedPreferences): Boolean =
   prefs.getBoolean(KEY_AGREEMENT_ACCEPTED, false) &&
       (allTasksDone(prefs) || prefs.getBoolean(KEY_ACTIVATION_SKIPPED, false))
@@ -149,11 +145,6 @@ internal fun Context.revokeAgreement(prefs: SharedPreferences) {
 /** 用户选择「稍后再说」:记下跳过标记,之后启动直接进主界面。 */
 internal fun Context.skipActivation(prefs: SharedPreferences) {
   prefs.edit().putBoolean(KEY_ACTIVATION_SKIPPED, true).apply()
-}
-
-/** 从激活页重新进入时清掉跳过标记(供后续入口复用)。 */
-internal fun Context.resetActivationSkip(prefs: SharedPreferences) {
-  prefs.edit().putBoolean(KEY_ACTIVATION_SKIPPED, false).apply()
 }
 
 /** 激活流程从第几页开始:协议没确认过从第 1 页开始,否则直接到权限页。 */

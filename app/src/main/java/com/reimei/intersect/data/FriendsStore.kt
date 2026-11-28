@@ -41,8 +41,7 @@ object FriendsStore {
     prefsOf(context).edit().putString(KEY_LIST, array.toString()).apply()
   }
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 }
 
 /** 用户的 JSON 表示;好友列表使用这套字段。 */

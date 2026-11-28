@@ -1,6 +1,9 @@
 package com.reimei.intersect.data.world
 
 import android.content.Context
+import com.reimei.intersect.data.Ids
+import com.reimei.intersect.data.PrefKeys
+import com.reimei.intersect.data.appPrefs
 import com.reimei.intersect.data.time.Json
 import com.reimei.intersect.data.time.arrItems
 import com.reimei.intersect.data.time.intField
@@ -24,7 +27,7 @@ object SpaceStore {
   private const val PREFS = "space_store"
   private const val KEY_PREFIX = "spaces_"
 
-  fun newId(): String = "space_${System.currentTimeMillis()}"
+  fun newId(): String = Ids.unique("space")
 
   /** 读某个角色的空间拓扑;没存过或数据坏了都是空清单。 */
   fun load(context: Context, friendId: String): List<Space> =
@@ -82,8 +85,7 @@ object SpaceStore {
     }
   }
 
-  private fun keyOf(friendId: String) = "$KEY_PREFIX$friendId"
+  private fun keyOf(friendId: String) = PrefKeys.friendScoped(KEY_PREFIX, friendId)
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 }

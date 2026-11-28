@@ -68,7 +68,7 @@ object MeProfile {
   /** 在主界面组合之前调用一次即可,重复调用无副作用。 */
   fun init(context: Context) {
     if (prefs != null) return
-    val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val p = context.appPrefs(PREFS)
     prefs = p
     name = p.getString(KEY_NAME, DEFAULT_NAME) ?: DEFAULT_NAME
     signature = p.getString(KEY_SIGNATURE, DEFAULT_SIGNATURE) ?: DEFAULT_SIGNATURE

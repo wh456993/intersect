@@ -42,7 +42,4 @@ object SemanticMapper {
   fun weatherWord(weather: String): String =
     weather.trim().ifEmpty { "未设定" }
 
-  /** 一句自然的身体状态描述(给注入用,不含数字)。 */
-  fun vitalSentence(state: WorldState): String =
-    "身体${hpWord(state.hp)},腹中${hungerWord(state.hunger)}"
 }

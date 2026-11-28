@@ -53,7 +53,4 @@ object Heartbeat {
   fun setForeground(foreground: Boolean) {
     this.foreground = foreground
   }
-
-  /** 当前采样状态,统计页用来说明「最近一次采样记的是什么」。 */
-  fun isForeground(): Boolean = foreground
 }

@@ -347,19 +347,19 @@ object ChatService {
    * 参数缺一项就直说缺哪项,不发一个注定失败的请求。
    */
   /**
-   * 一次性自由 prompt 请求(模块 2.4 [com.reimei.intersect.data.world.PreModelEngine] 用它拿初始世界)。
+   * 一次性自由 prompt 请求(模块 2.4 [com.reimei.intersect.data.world.PreModelEngine] 用它跑回合前置分析)。
    *
    * 与 [reply] 的区别:不带角色卡 / 记忆 / 时间注入,只有一条 user 消息、温度可指定;
    * 失败返回 null(调用方据此降级),不抛、不写聊天记录、不记调试记录。
    */
   suspend fun askTurn(apiKey: ApiKey, friendId: String, prompt: String): String {
     require(apiKey.model.isNotBlank() && apiKey.key.isNotBlank() && ApiKey.isUrlOk(apiKey.url)) { "前置模型 API 配置无效" }
-    val body = JSONObject().put("model", apiKey.model)
-      .put("temperature", com.reimei.intersect.data.world.PreModelEngine.TEMPERATURE)
-      .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
-      .put("stream", false)
-    ThinkingToggle.apply(body, apiKey.model, apiKey.url, false)
-    val payload = body.toString()
+    val payload = OpenAiProtocol.singleUserPayload(
+      model = apiKey.model,
+      url = apiKey.url,
+      prompt = prompt,
+      temperature = com.reimei.intersect.data.world.PreModelEngine.TEMPERATURE,
+    )
     val start = System.currentTimeMillis()
     val result = DevApiClient.chat(apiKey = apiKey.key, payload = payload, endpoint = ApiProbe.chatEndpoint(apiKey.url))
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -378,14 +378,12 @@ object ChatService {
   }
 
   suspend fun askOnce(apiKey: ApiKey, prompt: String, temperature: Double): String? {
-    val messages = JSONArray().put(JSONObject().put("role", "user").put("content", prompt))
-    val body = JSONObject()
-      .put("model", apiKey.model)
-      .put("temperature", temperature)
-      .put("messages", messages)
-      .put("stream", false)
-    ThinkingToggle.apply(body, apiKey.model, apiKey.url, false)
-    val payload = body.toString()
+    val payload = OpenAiProtocol.singleUserPayload(
+      model = apiKey.model,
+      url = apiKey.url,
+      prompt = prompt,
+      temperature = temperature,
+    )
     return when (
       val result = DevApiClient.chat(
         apiKey = apiKey.key,

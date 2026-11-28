@@ -35,7 +35,7 @@ object DevMode {
   /** 在主界面组合之前调用一次即可,重复调用无副作用。 */
   fun init(context: Context) {
     if (prefs != null) return
-    val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val p = context.appPrefs(PREFS)
     prefs = p
     enabled = p.getBoolean(KEY_ENABLED, false)
   }

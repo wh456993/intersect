@@ -226,11 +226,6 @@ fun HomeShell() {
 
         // 支持开发者:作者名片 + GitHub / 邮箱 / 抖音三个外链
         MeMenu.Support -> SupportPage(onBack = { viewModel.closeMeMenu() })
-
-        else -> MeSettingPage(
-          menu = meMenu,
-          onBack = { viewModel.closeMeMenu() }
-        )
       }
     }
     // 开发者控制台页:盖在设置页之上

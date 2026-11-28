@@ -30,10 +30,9 @@ object MetaInfoStore {
     prefsOf(context).edit().putString(keyOf(info.friendId), metaToJson(info).toString()).apply()
   }
 
-  private fun keyOf(friendId: String) = "$KEY_PREFIX$friendId"
+  private fun keyOf(friendId: String) = PrefKeys.friendScoped(KEY_PREFIX, friendId)
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 
   private fun metaToJson(info: MetaInfo): JSONObject = JSONObject().apply {
     put("favorability", info.favorability)

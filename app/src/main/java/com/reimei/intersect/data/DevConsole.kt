@@ -139,10 +139,7 @@ data class DevRequestConfig(
   val body: String,
 ) {
   /** base_url 补成 chat/completions 的完整地址;已经写全的不再重复拼。 */
-  fun endpoint(): String {
-    val base = url.trim().trimEnd('/')
-    return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-  }
+  fun endpoint(): String = OpenAiProtocol.chatEndpoint(url)
 
   /** 从 body 里读模型名,给顶栏与日志用;读不到就显示占位。 */
   fun model(): String =
@@ -430,8 +427,7 @@ object DevConsoleStore {
     prefsOf(context).edit().putString(KEY_CHAR_MODE, mode.name).apply()
   }
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 
   /**
    * 读上一次留下的控制台聊天记录;从没保存过时返回空列表。

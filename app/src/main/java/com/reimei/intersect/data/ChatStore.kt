@@ -62,8 +62,7 @@ object ChatStore {
     prefsOf(context).edit().putString(KEY_LIST, array.toString()).apply()
   }
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 }
 
 /**

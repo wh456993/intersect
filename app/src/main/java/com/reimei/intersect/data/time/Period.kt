@@ -35,10 +35,6 @@ enum class Period(val startMinute: Int, val endMinuteExclusive: Int) {
   EVENING(1140, 1320),
   MIDNIGHT(1320, 1440);
 
-  /** 区间标签,如 `05:00-08:00`;收尾边界按 24:00 显示(不是 00:00)。 */
-  val intervalLabel: String
-    get() = labelOf(startMinute, endMinuteExclusive)
-
   /** 这个分钟数(先按一天归一)落在本时段里吗。 */
   fun contains(minuteOfDay: Int): Boolean {
     val m = normalize(minuteOfDay)

@@ -61,6 +61,5 @@ object UidStore {
   internal fun counterAfter(counter: Long, taken: Long): Long =
     maxOf(nextFree(counter), taken + 1)
 
-  private fun prefsOf(context: Context): SharedPreferences =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context): SharedPreferences = context.appPrefs(PREFS)
 }

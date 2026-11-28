@@ -3,9 +3,6 @@ package com.reimei.intersect.data
 import android.content.Context
 import android.os.Environment
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * 开发者日志落盘。
@@ -42,9 +39,6 @@ object DevLogFiles {
     return dirs
   }
 
-  private fun fileName(): String {
-    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-    // 文件夹本身就叫 intersect日志,里面的文件同名加时间戳,方便区分哪一次
-    return "$DIR_NAME-$stamp.log"
-  }
+  /** 文件夹本身就叫 intersect日志,里面的文件同名加时间戳,方便区分哪一次。 */
+  private fun fileName(): String = FileNaming.stamped(DIR_NAME, "yyyyMMdd_HHmmss", "log")
 }

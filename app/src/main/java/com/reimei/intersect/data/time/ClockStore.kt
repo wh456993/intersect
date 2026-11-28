@@ -2,6 +2,8 @@ package com.reimei.intersect.data.time
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.reimei.intersect.data.PrefKeys
+import com.reimei.intersect.data.appPrefs
 
 /**
  * T2.6 —— 时钟账本落盘:按角色一份,一个键一个 JSON 文档(状态 + 快照 + 事务日志)。
@@ -26,8 +28,7 @@ object ClockStore {
     prefsOf(context).edit().remove(keyOf(characterId)).apply()
   }
 
-  private fun keyOf(characterId: String) = "$KEY_PREFIX$characterId"
+  private fun keyOf(characterId: String) = PrefKeys.friendScoped(KEY_PREFIX, characterId)
 
-  private fun prefsOf(context: Context): SharedPreferences =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context): SharedPreferences = context.appPrefs(PREFS)
 }

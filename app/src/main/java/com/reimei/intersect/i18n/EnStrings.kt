@@ -206,7 +206,6 @@ internal object EnStrings {
     "表情包" to "Stickers",
     "人物管理器" to "Character manager",
     "调试模式" to "Debug mode",
-    "日志管理" to "Log management",
     "反馈" to "Feedback",
     "日志报告" to "Log report",
     "待开发" to "Coming soon",
@@ -219,7 +218,6 @@ internal object EnStrings {
     "选择模型" to "Choose a model",
     "无法读取" to "Cannot read",
     "未知错误" to "Unknown error",
-    "这个人很懒,什么都没写" to "Nothing here yet",
     "角色身份" to "Character identity",
     "聊天信息" to "Chat info",
     "我" to "Me",
@@ -318,7 +316,6 @@ internal object EnStrings {
     "撤销并退出" to "Revoke and exit",
     "小先" to "Xiaoxian",
     "平行宇宙没有交点......" to "Parallel universes never intersect...",
-    "欢迎加入" to "Welcome",
     "没有可写的目录" to "No writable directory",
 
     // ---- 用量统计 ----
@@ -377,20 +374,15 @@ internal object EnStrings {
     "无法打开文件选择器" to "Cannot open the file picker",
     "导出" to "Export",
     "导入" to "Import",
-    "删除全部" to "Delete all",
     "正在导出..." to "Exporting...",
     "导出失败" to "Export failed",
     "好" to "OK",
-    "恢复完成" to "Restore complete",
-    "合并完成" to "Merge complete",
-    "覆盖完成" to "Replace complete",
     "备份文件不合法" to "Invalid backup file",
     "恢复失败" to "Restore failed",
     "恢复方式" to "Restore mode",
     "正在恢复..." to "Restoring...",
     "恢复" to "Restore",
     "已删除" to "Deleted",
-    "删除全部聊天记录" to "Delete all chat history",
     "导出时由你选择保存位置,文件是可直接打开的 .json。" to
       "You choose where to save it; the file is a .json you can open directly.",
     "备份文件是明文 .json,不加密,导出时由你选择保存位置。" to
@@ -398,7 +390,6 @@ internal object EnStrings {
     "角色卡" to "Characters",
     "按角色导出,记忆随聊天记录一起带走" to
       "Exported per character; memory travels with the chat history",
-    "跨格式备份、导出与恢复" to "Cross-format backup, export and restore",
     "备份与恢复角色卡配置" to "Back up and restore character profiles",
     "跨配置备份与恢复,保持思维链一致" to
       "Back up and restore across setups, keeping the reasoning chain consistent",
@@ -455,7 +446,6 @@ internal object EnStrings {
     "聊天片段" to "Chat snippet",
     "记忆总结" to "Memory summary",
     "记忆设置" to "Memory settings",
-    "总结提示词 / 长度" to "Prompt / length",
     "通讯录里还没有角色:先添加角色再来调长度上限;提示词是全局的,现在就能改。" to
       "No characters yet: add one to change the length cap; the prompt is global and can be edited now.",
     "未标注来源" to "Unlabeled source",
@@ -481,41 +471,27 @@ internal object EnStrings {
       "Lines every memory up by the time it happened, so you can look back at what the character has been through.",
     "把反复出现的人、地点与约定沉淀成长期设定,不必每次都从总结里推断。" to
       "Distills recurring people, places and promises into long-term settings instead of inferring them from summaries.",
-    "即将上线" to "Coming soon",
     "总结长度上限" to "Max summary length",
     "每 20 轮对话自动总结一次;这是长度上限,实际长度在 250 token 到该值之间按内容浮动。" to
       "Summarizes automatically every 20 rounds; this is the length cap, and the actual length lands between " +
         "250 tokens and the cap depending on the content.",
     "重试" to "Retry",
     "还没有即时记忆" to "No immediate memory yet",
-    "正在生成第一条总结..." to "Generating the first summary...",
-    "生成完会出现在这里,不用离开这个页面。" to "It will show up here when it is done; you can stay on this page.",
     "每聊完 20 轮会自动总结一次,总结之后这些轮的原文不再发给模型,只发总结。" to
       "Every 20 rounds are summarized automatically; after that those rounds are no longer sent verbatim, only the summary is.",
     "开发者面板" to "Developer panel",
     "当前轮数" to "Rounds so far",
     "距下次总结" to "Rounds until next summary",
     "上次总结时间" to "Last summary",
-    "还没有总结过" to "No summary yet",
-    "当前注入总结条数" to "Summaries injected",
-    "当前注入 token 估算" to "Injected token estimate",
-    "滑块当前值" to "Slider value",
-    "总结中..." to "Summarizing...",
     "手动触发总结" to "Summarize now",
-    "查看最近一次请求体记忆部分" to "View memory part of the last request",
-    "收起最近一次请求体的记忆部分" to "Collapse memory part of the last request",
     "还没有发过请求。下面是按现在的总结算出来的记忆块(下一轮会注入这一份):" to
       "No request sent yet. Below is the memory block built from the current summaries (it will be injected next round):",
     "上一轮请求里没有记忆块(那时还没有总结):system 仍带着记忆使用规则,记忆块整块省略。" to
       "The last request had no memory block (there was no summary yet); the system prompt still carried the memory rules.",
-    "上一轮请求体里的记忆部分:" to "Memory part of the last request:",
-    "【暂无历史总结】这一轮不注入记忆块。" to "[No summary yet] no memory block is injected this round.",
     "清空即时记忆" to "Clear immediate memory",
-    "清空即时记忆?" to "Clear immediate memory?",
     "这一层里的全部总结、错误日志都会删掉(滑块值与当前进度保留),删除后无法恢复;之后新聊的轮次从头开始攒。" to
       "All summaries and the error log in this layer are deleted (slider value and current progress are kept). This cannot be undone; new rounds start counting from scratch.",
     "错误日志" to "Error log",
-    "没有错误" to "No errors",
     "注入格式:system(角色卡 + 记忆规则) → 未总结原文 → 一条独立的记忆块 → 当前输入。" to
       "Injection order: system (character card + memory rules) → raw unsummarized history → a separate memory block → current input.",
     "还没有可以总结的轮次" to "No rounds to summarize yet",

@@ -1,7 +1,6 @@
 package com.reimei.intersect.data
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
@@ -266,8 +265,5 @@ object UsageExportFiles {
     return dirs
   }
 
-  private fun fileName(): String {
-    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-    return "usage-$stamp.json"
-  }
+  private fun fileName(): String = FileNaming.stamped("usage", "yyyyMMdd-HHmmss", "json")
 }

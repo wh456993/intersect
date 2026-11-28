@@ -1,6 +1,6 @@
 package com.reimei.intersect.data.inspect
 
-import java.util.concurrent.atomic.AtomicLong
+import com.reimei.intersect.data.Ids
 
 /**
  * Inspector 的业务层:所有对外 API **强制传 friend_id**,并在内部再校验一次。
@@ -14,8 +14,6 @@ import java.util.concurrent.atomic.AtomicLong
  * 纯 Kotlin,无 Android 依赖:JVM 单测可以直接跑(见 InspectIsolationTest / InspectCascadeTest)。
  */
 class InspectorRepository(private val dao: InspectDao) {
-
-  private val seq = AtomicLong(0)
 
   /** 这个角色最近的请求(新的在前)。 */
   fun requests(friendId: String, limit: Int = InspectDao.DEFAULT_LIMIT): List<InspectRequest> {
@@ -234,8 +232,7 @@ class InspectorRepository(private val dao: InspectDao) {
   private fun typed(type: String, line: String): String =
     if (line.startsWith("{")) "{\"type\":\"$type\",${line.substring(1)}" else line
 
-  private fun newId(prefix: String, nowMillis: Long): String =
-    "${prefix}_${nowMillis}_${seq.incrementAndGet()}"
+  private fun newId(prefix: String, nowMillis: Long): String = Ids.sequenced(prefix, nowMillis)
 
   private fun requireId(friendId: String) {
     require(friendId.isNotBlank()) { "friendId 不能为空:Inspector 的所有操作都按角色隔离" }

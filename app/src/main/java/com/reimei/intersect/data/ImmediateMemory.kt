@@ -28,7 +28,7 @@ data class ImmediateMemory(
   fun timeLabel(): String = TimeManager.formatMinute(createdAt)
 
   companion object {
-    fun newId(): String = "immediate_${System.currentTimeMillis()}_${(1000..9999).random()}"
+    fun newId(): String = Ids.unique("immediate", random = true)
   }
 }
 
@@ -83,9 +83,6 @@ data class ImmediateMemoryState(
 
   /** 这一轮请求里会注入的记忆块(还没有总结时为空串,整块省略)。 */
   val injectBlock: String get() = MemoryInject.block(latest)
-
-  /** 注入块的 token 估算。 */
-  val injectTokens: Int get() = TokenEstimator.estimate(injectBlock)
 
   fun withRound(): ImmediateMemoryState = copy(rounds = rounds + 1)
 

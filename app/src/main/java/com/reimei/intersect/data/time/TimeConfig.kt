@@ -182,11 +182,4 @@ object TimeTemplates {
    * 同时不会和角色台词混在一起(规则块第 3 条要求模型只把它当场景状态,不要复述)。
    */
   const val DIRECTOR_CHANGE_LINE: String = "<{before}变更{after}>"
-
-  /** 事务的执行者标签(日志与契约里用同一套词)。 */
-  val OPERATOR_LABELS: Map<String, String> = mapOf(
-    "DIRECTOR" to "导演",
-    "PROGRAM" to "程序基线",
-    "AI" to "AI",
-  )
 }

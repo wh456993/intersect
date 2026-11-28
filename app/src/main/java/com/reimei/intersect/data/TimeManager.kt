@@ -11,9 +11,6 @@ import java.util.Locale
  * 省得为一个单例去处理它的非线程安全。
  */
 object TimeManager {
-  /** 本地当前时间,精确到分钟,如 "14:05"。 */
-  fun nowMinute(): String =
-    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
   /** 本地当前日期时间,精确到分钟,如 "2025-01-15 14:05"。 */
   fun nowDateTime(): String =

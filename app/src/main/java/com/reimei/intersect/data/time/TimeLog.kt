@@ -81,10 +81,4 @@ object TimeLogs {
     sink.log(TimeLogEntry(category, message, at, context))
   }
 
-  /** 单测用:换一个干净的内存日志进去。 */
-  internal fun useMemory(limit: Int = 400): InMemoryTimeLog {
-    val memory = InMemoryTimeLog(limit)
-    sink = memory
-    return memory
-  }
 }

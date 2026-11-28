@@ -13,7 +13,7 @@ object ApiKeyStore {
   private const val PREFS = "api_key_store"
   private const val KEY_LIST = "keys"
 
-  fun newId(): String = "key_${System.currentTimeMillis()}"
+  fun newId(): String = Ids.unique("key")
 
   fun load(context: Context): List<ApiKey> {
     val raw = prefsOf(context).getString(KEY_LIST, null) ?: return emptyList()
@@ -33,8 +33,7 @@ object ApiKeyStore {
     prefsOf(context).edit().putString(KEY_LIST, array.toString()).apply()
   }
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 
   /** API KEY 的 JSON 表示;备份([BackupFormat])复用同一套字段。 */
   internal fun keyToJson(key: ApiKey): JSONObject = JSONObject().apply {

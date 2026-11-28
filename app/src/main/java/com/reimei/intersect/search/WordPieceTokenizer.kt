@@ -38,13 +38,11 @@ class WordPieceTokenizer private constructor(
   )
 
   companion object {
-    const val PAD_TOKEN = "[PAD]"
     const val UNK_TOKEN = "[UNK]"
     const val CLS_TOKEN = "[CLS]"
     const val SEP_TOKEN = "[SEP]"
 
     /** BERT 词表的固定 id(词表里查不到特殊符号时的兜底,与 bert-base 一致)。 */
-    private const val FALLBACK_PAD_ID = 0L
     private const val FALLBACK_UNK_ID = 100L
     private const val FALLBACK_CLS_ID = 101L
     private const val FALLBACK_SEP_ID = 102L

@@ -50,15 +50,6 @@ class ItemManager(
     return item
   }
 
-  /** 批量登记(初始化的 JSON 里一次给一串物品时用)。返回真正登记成功的条数。 */
-  fun registerAll(specs: List<Triple<String, String, String>>): Int {
-    var count = 0
-    specs.forEach { (name, description, status) ->
-      if (registerItem(name, description, status) != null) count++
-    }
-    return count
-  }
-
   /**
    * 改一件物品的状态。
    *

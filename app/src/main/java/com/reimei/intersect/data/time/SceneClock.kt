@@ -185,9 +185,6 @@ object SceneClock {
   fun markSummary(state: ClockState, period: Period = state.period): ClockState =
     state.copy(lastSummaryPeriod = period, pendingDirectorPatch = null)
 
-  /** 消费 pending 补丁(不改其它字段),给「总结块已拼好」的路径用。 */
-  fun consumePending(state: ClockState): ClockState = state.copy(pendingDirectorPatch = null)
-
   /** 把分钟数回绕成一天之内,并按「跨过了几个午夜」调整日期锚点。 */
   private fun wrap(state: ClockState, rawMinute: Int): ClockState {
     val days = Math.floorDiv(rawMinute, Period.MINUTES_PER_DAY)

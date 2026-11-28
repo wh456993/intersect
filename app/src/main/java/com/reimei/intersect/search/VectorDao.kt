@@ -42,9 +42,6 @@ interface VectorDao {
   @Query("DELETE FROM vectors")
   suspend fun clearAll()
 
-  @Query("DELETE FROM vectors WHERE id = :id")
-  suspend fun deleteById(id: String)
-
   /** 批量删除陈旧行(源数据里已不存在的 id),回填管线收尾时用。 */
   @Query("DELETE FROM vectors WHERE id IN (:ids)")
   suspend fun deleteByIds(ids: List<String>)

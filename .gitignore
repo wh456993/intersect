@@ -31,3 +31,4 @@ PROJECT_TREE.txt
 
 # 本机排查 KSP / 依赖版本用的临时探针工程,不参与主构建
 /probe/
+.review/

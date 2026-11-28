@@ -166,32 +166,13 @@ object ApiProbe {
   const val TEST_PROMPT = "请仅回复数字1"
 
   /** 测试用的最小请求体:一句「请仅回复数字1」+ 极小的 max_tokens,只看链路通不通。 */
-  fun testPayload(model: String): String = JSONObject().apply {
-    put("model", model)
-    put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", TEST_PROMPT)))
-    // 回执只需要一个「1」:留够 token 又逼模型别啰嗦
-    put("max_tokens", 16)
-    put("stream", false)
-  }.toString()
+  fun testPayload(model: String): String = OpenAiProtocol.testPayload(model, TEST_PROMPT)
 
   /** chat/completions 的完整地址:base_url 补全,已经写全的不再重复拼。 */
-  fun chatEndpoint(url: String): String {
-    val base = normalize(url)
-    return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-  }
+  fun chatEndpoint(url: String): String = OpenAiProtocol.chatEndpoint(url)
 
   /** GET /models 的地址:用户可能把接口路径写全了,先削掉再拼 /models。 */
-  fun modelsEndpoint(url: String): String {
-    var base = normalize(url)
-    if (base.endsWith("/chat/completions")) {
-      base = base.removeSuffix("/chat/completions")
-    } else if (base.endsWith("/completions")) {
-      base = base.removeSuffix("/completions")
-    } else if (base.endsWith("/models")) {
-      base = base.removeSuffix("/models")
-    }
-    return base.trimEnd('/') + "/models"
-  }
+  fun modelsEndpoint(url: String): String = OpenAiProtocol.modelsEndpoint(url)
 
   /** 发一句「请仅回复数字1」做连通性测试。2xx 就算通过,回执正文不带给界面。 */
   suspend fun test(apiKey: String, model: String, url: String): ApiTestResult {
@@ -325,7 +306,7 @@ object ApiProbe {
     is DevApiResult.Fail -> if (result.statusCode == 0) result.message else ""
   }
 
-  private fun normalize(url: String): String = url.trim().trimEnd('/')
+  private fun normalize(url: String): String = OpenAiProtocol.normalize(url)
 
   /** 逐块读并卡住上限,避免服务端一次吐几 MB 进来。 */
   private fun readBody(stream: InputStream?): String {

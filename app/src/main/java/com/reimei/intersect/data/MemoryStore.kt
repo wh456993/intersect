@@ -154,10 +154,9 @@ object MemoryStore {
     prefsOf(context).edit().remove(keyOf(friendId)).apply()
   }
 
-  private fun keyOf(friendId: String) = "$KEY_PREFIX$friendId"
+  private fun keyOf(friendId: String) = PrefKeys.friendScoped(KEY_PREFIX, friendId)
 
-  private fun prefsOf(context: Context): SharedPreferences =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context): SharedPreferences = context.appPrefs(PREFS)
 
   /** 记忆状态的 JSON 表示;备份([BackupFormat])复用同一套字段。 */
   internal fun stateToJson(state: ImmediateMemoryState): JSONObject = JSONObject().apply {

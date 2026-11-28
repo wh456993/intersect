@@ -14,7 +14,7 @@ object ItemStore {
   private const val PREFS = "item_store"
   private const val KEY_PREFIX = "items_"
 
-  fun newId(): String = "item_${System.currentTimeMillis()}"
+  fun newId(): String = Ids.unique("item")
 
   /** 读某个角色名下的物品;没存过就是空列表。 */
   fun load(context: Context, friendId: String): List<Item> {
@@ -41,10 +41,9 @@ object ItemStore {
     prefsOf(context).edit().remove(keyOf(friendId)).apply()
   }
 
-  private fun keyOf(friendId: String) = "$KEY_PREFIX$friendId"
+  private fun keyOf(friendId: String) = PrefKeys.friendScoped(KEY_PREFIX, friendId)
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 
   private fun itemToJson(item: Item): JSONObject = JSONObject().apply {
     put("id", item.id)

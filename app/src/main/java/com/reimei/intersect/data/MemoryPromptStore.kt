@@ -38,7 +38,7 @@ object MemoryPromptStore {
 
   fun init(context: Context) {
     if (prefs != null) return
-    prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    prefs = context.appPrefs(PREFS)
   }
 
   /** 这个角色是否在用自定义模板。从没设过 / 角色 id 为空时为 false(用内置模板)。 */

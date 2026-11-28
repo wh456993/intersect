@@ -361,12 +361,4 @@ internal object InspectCodec {
       createdAt = root.longField("createdAt") ?: 0L,
     )
   }.getOrNull()
-
-  /** 一条记录导出成 JSONL 的一行:导出与落盘用同一套字段,备份可读可直接回灌。 */
-  fun exportLine(target: Any): String = when (target) {
-    is InspectRequest -> encodeRequest(target)
-    is InspectManagerEvent -> encodeEvent(target)
-    is InspectMemoryWrite -> encodeMemoryWrite(target)
-    else -> ""
-  }
 }

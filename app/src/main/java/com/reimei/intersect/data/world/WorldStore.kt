@@ -1,15 +1,15 @@
 package com.reimei.intersect.data.world
 
 import android.content.Context
-import com.reimei.intersect.data.Item
-import com.reimei.intersect.data.ItemStore
+import com.reimei.intersect.data.PrefKeys
+import com.reimei.intersect.data.appPrefs
 import com.reimei.intersect.data.clock.TimeState
 import com.reimei.intersect.data.time.Period
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 世界状态的本地持久化,按角色分开存(与 [ItemStore] 同一个套路:SharedPreferences + `org.json`)。
+ * 世界状态的本地持久化,按角色分开存(与 ItemStore 同一个套路:SharedPreferences + `org.json`)。
  *
  * 只存**状态**,不存管理器:读出来之后由调用方喂给 [ItemManager] / [SpaceManager]。
  * 解析失败一律回落到「当前时刻 + 满血不饿」,不让一条坏数据把整个会话卡住。
@@ -85,12 +85,6 @@ object WorldStore {
     )
   }
 
-  /** 物品清单直接走 [ItemStore](同一个角色一份),不在这里重复存。 */
-  fun loadItems(context: Context, friendId: String): List<Item> = ItemStore.load(context, friendId)
-
-  fun saveItems(context: Context, friendId: String, items: List<Item>) =
-    ItemStore.save(context, friendId, items)
-
   private fun periodMapOf(obj: JSONObject?): Map<Period, String> {
     if (obj == null) return TimeState.DEFAULT_PERIOD_MAP
     val out = LinkedHashMap<Period, String>()
@@ -102,8 +96,7 @@ object WorldStore {
     return if (out.isEmpty()) TimeState.DEFAULT_PERIOD_MAP else out
   }
 
-  private fun keyOf(friendId: String) = "$KEY_PREFIX$friendId"
+  private fun keyOf(friendId: String) = PrefKeys.friendScoped(KEY_PREFIX, friendId)
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 }

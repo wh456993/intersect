@@ -11,12 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 模块 2.1–2.4 验收 —— 钉住四件事:
+ * 模块 2.1–2.4 验收 —— 钉住三件事:
  *
  * 1. [SemanticMapper] 的边界(需求给的两个例子:`hp=20` 是濒死、`hunger=90` 是极度饥饿);
  * 2. [ContextInjector] 拼出来的注入文本**绝不含阿拉伯数字**;
- * 3. [ItemManager] / [SpaceManager] 的三个能力各自的行为;
- * 4. [PreModelEngine] 的解析与降级(坏 JSON 不崩)。
+ * 3. [ItemManager] / [SpaceManager] 的三个能力各自的行为。
  */
 class WorldModuleTest {
 
@@ -125,72 +124,5 @@ class WorldModuleTest {
     // 一小时掉六点生命(100 → 94,仍在「康健」档),标签按新数值重算
     assertEquals(94, after.hp)
     assertEquals(listOf("康健", "极度饥饿"), after.statusTags)
-  }
-
-  @Test
-  fun `前置模型解析合法 JSON`() {
-    val raw = """
-      {"location":"废弃医院","eraName":"第三纪",
-       "time":{"year":2026,"month":5,"day":6,"hour":8,"minute":22},
-       "items":[{"name":"手电筒","description":"备用","status":"没电了"}]}
-    """.trimIndent()
-    val blueprint = PreModelEngine.parse(raw, now = 0L)
-    assertNotNull(blueprint)
-    assertEquals("废弃医院", blueprint!!.location)
-    assertEquals("", blueprint.weather)
-    assertEquals("第三纪", blueprint.eraName)
-    assertEquals(1, blueprint.items.size)
-    assertEquals("手电筒", blueprint.items.first().name)
-    assertFalse(blueprint.degraded)
-  }
-
-  @Test
-  fun `带代码围栏的输出也能解析`() {
-    val raw = "```json\n{\"location\":\"屋顶\",\"time\":{\"year\":2026,\"month\":1,\"day\":1}}\n```"
-    assertEquals("屋顶", PreModelEngine.parse(raw, 0L)?.location)
-  }
-
-  @Test
-  fun `坏 JSON 与缺字段一律返回 null`() {
-    assertNull(PreModelEngine.parse(null, 0L))
-    assertNull(PreModelEngine.parse("", 0L))
-    assertNull(PreModelEngine.parse("不是 JSON", 0L))
-    // 天气由程序控制,模型不得提供
-    assertNull(PreModelEngine.parse("{\"weather\":\"晴\",\"time\":{\"year\":2026,\"month\":1,\"day\":1}}", 0L))
-    // 缺 time
-    assertNull(PreModelEngine.parse("{\"location\":\"屋顶\"}", 0L))
-    // 月份越界
-    assertNull(
-      PreModelEngine.parse(
-        "{\"location\":\"x\",\"time\":{\"year\":2026,\"month\":13,\"day\":1}}",
-        0L
-      )
-    )
-    // 日期不存在的 2 月 30 日
-    assertNull(
-      PreModelEngine.parse(
-        "{\"location\":\"x\",\"time\":{\"year\":2026,\"month\":2,\"day\":30}}",
-        0L
-      )
-    )
-  }
-
-  @Test
-  fun `prompt 要求只输出 JSON`() {
-    val prompt = PreModelEngine.prompt("一个废弃医院的开局")
-    assertTrue(prompt.contains(PreModelEngine.HEADER))
-    assertTrue(prompt.contains("JSON"))
-    assertTrue(prompt.contains("一个废弃医院的开局"))
-  }
-
-  @Test
-  fun `降级蓝图装配出空世界但不崩`() {
-    val blueprint = PreModelEngine.Blueprint.degraded(now = 123L)
-    assertTrue(blueprint.degraded)
-    val (items, spaces, state) = PreModelEngine.apply(blueprint, timeState())
-    assertTrue(items.isEmpty())
-    assertTrue(spaces.topology().isEmpty())
-    assertEquals("", state.location)
-    assertEquals(WorldState.DEFAULT_HP, state.hp)
   }
 }

@@ -21,8 +21,6 @@ data class TimeRollbackEvent(
   /** 时间差(分钟,向下取整),给提示文案用。 */
   val diffMinutes: Long get() = diffMillis / TimeMath.MILLIS_PER_MINUTE
 
-  /** 回退的目标时刻。 */
-  val targetTime: Long get() = lastMessageTime
 }
 
 /**

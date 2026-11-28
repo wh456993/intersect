@@ -1,6 +1,8 @@
 package com.reimei.intersect.data.memory
 
 import android.content.Context
+import com.reimei.intersect.data.PrefKeys
+import com.reimei.intersect.data.appPrefs
 
 /**
  * 模块 4.2 —— 阻塞式记忆总结的状态机。
@@ -59,8 +61,7 @@ object SummarySkipStore {
     prefsOf(context).edit().remove(keyOf(friendId)).apply()
   }
 
-  private fun keyOf(friendId: String) = "$KEY_PREFIX$friendId"
+  private fun keyOf(friendId: String) = PrefKeys.friendScoped(KEY_PREFIX, friendId)
 
-  private fun prefsOf(context: Context) =
-    context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 }

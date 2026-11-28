@@ -37,7 +37,7 @@ object ThemeSetting {
   /** 在主界面组合之前调用一次即可,重复调用无副作用。 */
   fun init(context: Context) {
     if (prefs != null) return
-    val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val p = context.appPrefs(PREFS)
     prefs = p
     val stored = p.getString(KEY_MODE, null)
     mode = if (stored != null) {

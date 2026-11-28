@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.reimei.intersect.data.appPrefs
 
 /**
  * 前置模型的工作模式。Smart 仅为兼容旧代码保留,不再提供间隔触发。
@@ -48,7 +49,7 @@ enum class PreModelMode(val label: String) {
  * 纪律:
  * - **默认关闭**([mode] 出厂为 [PreModelMode.Off]),创建角色时不会自动调用前置模型;
  * - [apiKeyId] 为 null 表示跟随会话(与主模型同一条 API KEY),不另抄一份密钥;
- * - 前置模型只产出**提案**,正式状态必须经 [WorldProposalValidator] 与程序提交(见 `MainViewModel`)。
+ * - 前置模型只产出**提案**,正式状态必须经程序层统一校验后提交。
  */
 object PreModelConfig {
   private const val PREFS = "pre_model_setting"
@@ -81,7 +82,7 @@ object PreModelConfig {
   /** 在主界面组合之前调一次即可,重复调用无副作用。 */
   fun init(context: Context) {
     if (prefs != null) return
-    val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val p = context.appPrefs(PREFS)
     prefs = p
     mode = PreModelMode.fromName(p.getString(KEY_MODE, null))
     intervalRounds = clampInterval(p.getInt(KEY_INTERVAL, DEFAULT_INTERVAL_ROUNDS))
