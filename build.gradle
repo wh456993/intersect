@@ -1,13 +1,4 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
-buildscript {
-  repositories {
-    mavenCentral()
-  }
-  dependencies {
-    // TEMP: 一次性提交+推送用,用完即删
-    classpath 'org.eclipse.jgit:org.eclipse.jgit:6.10.0.202406032230-r'
-  }
-}
 plugins {
   id 'com.android.application' version '8.13.0' apply false
   id 'org.jetbrains.kotlin.android' version '2.1.0' apply false
@@ -18,41 +9,4 @@ plugins {
 
 tasks.register('clean', Delete) {
   delete rootProject.layout.buildDirectory
-}
-
-// TEMP: 补记已删除文件并推送(令牌只从外部文件读,不进日志、不入库),用完即删
-tasks.register('commitAndPush') {
-  doLast {
-    def sb = new StringBuilder()
-    def tokenFile = new File('/storage/emulated/0/work/GitHub 仓库/Warehouse Token')
-    def token = tokenFile.getText('UTF-8').readLines().collect { it.trim() }.findAll { it }.first()
-    def repo = org.eclipse.jgit.api.Git.open(rootProject.projectDir)
-    try {
-      def status = repo.status().call()
-      sb << "missing=${status.missing}\nmodified=${status.modified}\nuntracked=${status.untracked.size()}\n"
-      if (!status.missing.isEmpty() || !status.modified.isEmpty()) {
-        repo.add().setUpdate(true).addFilepattern('.').call()
-        def rev = repo.commit()
-          .setMessage('chore: 删除被 usage/components 图表与矢量头像取代的旧文件')
-          .setAuthor('wh456993', 'wba456456@qq.com')
-          .call()
-        sb << "committed=${rev.name}\n"
-      }
-      def creds = new org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider('x-access-token', token)
-      def results = repo.push()
-        .setRemote('origin')
-        .setRefSpecs(new org.eclipse.jgit.transport.RefSpec('refs/heads/main:refs/heads/main'))
-        .setCredentialsProvider(creds)
-        .call()
-      results.each { res -> sb << "remoteUpdates=${res.remoteUpdates}\n" }
-      throw new GradleException("DONE\n" + sb)
-    } catch (GradleException g) {
-      throw g
-    } catch (Throwable t) {
-      sb << "ERROR ${t.class.name}: ${t.message}\n"
-      throw new GradleException("FAILED\n" + sb)
-    } finally {
-      repo.close()
-    }
-  }
 }
