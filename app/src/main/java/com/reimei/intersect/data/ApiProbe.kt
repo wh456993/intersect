@@ -26,11 +26,19 @@ sealed class ApiModelListResult {
   data class Fail(val message: String, val statusCode: Int) : ApiModelListResult()
 }
 
-/** 一次「测试连接」的结果;[ok] 只看 HTTP 状态码,响应没有正文也算连通。 */
+/**
+ * 一次「测试连接」的结果;[ok] 只看 HTTP 状态码,响应没有正文也算连通。
+ *
+ * [usage] 是这次测试请求服务商回给我们的用量(诊断请求也是真请求,一样要花几 token);
+ * 服务商没回就是 null —— 调用方据此决定「记不记这条诊断流水」,不编 token 数。
+ * [latencyMs] 是这一次请求的实际耗时。
+ */
 data class ApiTestResult(
   val ok: Boolean,
   val statusCode: Int,
   val message: String,
+  val usage: ApiUsage? = null,
+  val latencyMs: Long = 0,
 )
 
 /**
@@ -175,26 +183,53 @@ object ApiProbe {
   fun modelsEndpoint(url: String): String = OpenAiProtocol.modelsEndpoint(url)
 
   /** 发一句「请仅回复数字1」做连通性测试。2xx 就算通过,回执正文不带给界面。 */
-  suspend fun test(apiKey: String, model: String, url: String): ApiTestResult {
+  suspend fun test(apiKey: String, model: String, url: String, onCall: (DevApiResult?, Boolean, Long) -> Unit = { _, _, _ -> }): ApiTestResult {
     val payload = testPayload(model)
     val endpoint = chatEndpoint(url)
     val connRef = AtomicReference<HttpURLConnection?>(null)
+    val lock = Any()
+    var started = false
+    var finished = false
+    val startedAt = System.currentTimeMillis()
+    fun finish(result: DevApiResult?, cancelled: Boolean) = synchronized(lock) {
+      if (!finished) {
+        finished = true
+        if (started) runCatching { onCall(result, cancelled, System.currentTimeMillis() - startedAt) }
+      }
+    }
+    try {
     return withDeadline(
       ms = TEST_TIMEOUT_MS,
-      onTimeout = { ms -> ApiTestResult(false, 0, slowMessage(ms)) },
+      onTimeout = { ms -> finish(null, false); ApiTestResult(false, 0, slowMessage(ms)) },
       onError = { e -> ApiTestResult(false, 0, failureMessage(e, endpoint)) },
       abort = { abortConnection(connRef) }
     ) {
+      val startedAt = System.currentTimeMillis()
       val result = DevApiClient.chat(
         apiKey = apiKey,
         payload = payload,
         endpoint = endpoint,
         onConnection = { conn -> connRef.set(conn) },
         connectTimeoutMs = TEST_CONNECT_TIMEOUT,
-        readTimeoutMs = TEST_READ_TIMEOUT
+        readTimeoutMs = TEST_READ_TIMEOUT,
+        onRequestStarted = { synchronized(lock) { if (finished) throw CancellationException(CANCELLED); started = true } },
+        onRequestCancelled = { finish(null, true) },
+        onRequestResult = { finish(it, false) },
       )
       val ok = result.statusCode in 200..299
-      ApiTestResult(ok, result.statusCode, failureDetail(result))
+      val elapsed = System.currentTimeMillis() - startedAt
+      // usage 与耗时随结果一起带回去:诊断请求同样要花钱,调用方据此记一条 diagnostic 流水
+      ApiTestResult(
+        ok = ok,
+        statusCode = result.statusCode,
+        message = failureDetail(result),
+        usage = DevApiClient.usageOf(result),
+        latencyMs = elapsed,
+      )
+    }
+    } catch (e: CancellationException) {
+      finish(null, true)
+      throw e
     }
   }
 

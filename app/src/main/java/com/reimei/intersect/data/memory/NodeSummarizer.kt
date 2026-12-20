@@ -33,7 +33,7 @@ sealed class NodeSummaryResult {
 object NodeSummarizer {
   const val TEMPERATURE = 0.3
 
-  /** 10~50 词 → 中文大致 40~120 token,截断上限给一点余量。 */
+  /** 40~120 个汉字(中文里约 10~50 个词) → 截断上限给一点余量。 */
   const val MAX_TOKENS = 120
 
   const val SYSTEM_PROMPT: String =
@@ -41,9 +41,9 @@ object NodeSummarizer {
       "要求:\n" +
       "1. 用第三人称,以「用户」和「角色」称呼双方,只写主线:关系走到哪一步、当前目标、悬而未决的线索。\n" +
       "2. 去掉细节与修饰,不要逐段罗列,不要复述原话,不要编造没有发生过的事。\n" +
-      "3. 长度控制在 10~50 个词。\n" +
+      "3. 长度控制在 40~120 个汉字(中文里约 10~50 个词),按内容多少取合适的长度,不要注水。\n" +
       "4. 只输出主线正文,不要标题、编号、解释或代码块。\n" +
-      "【强制要求】直接输出最终的主线正文,禁止输出任何思考过程、分析过程、英文解释或前缀。一旦包含,视为违规。"
+      "【强制要求】直接输出最终的中文主线正文(只能使用中文),禁止输出任何思考过程、分析过程、英文解释或前缀。一旦包含,视为违规。"
 
   /** 清洗后的正文至少要有这么多汉字(≈10 个中文词),不够就当没拿到正文。 */
   const val MIN_CJK_CHARS = 10
@@ -160,7 +160,7 @@ object NodeSummarizer {
   private fun isHanPunct(ch: Char): Boolean = ch.code in 0x3000..0x303F || ch.code in 0xFF00..0xFFEF
 
   /** 跑一次大总结。正文同样做长度兜底截断,不引入二次压缩。 */
-  suspend fun summarize(apiKey: ApiKey?, microSummaries: List<String>): NodeSummaryResult {
+  suspend fun summarize(apiKey: ApiKey?, microSummaries: List<String>, onRequestResult: (DevApiResult) -> Unit = {}, onRequestCancelled: () -> Unit = {}): NodeSummaryResult {
     if (microSummaries.isEmpty()) return NodeSummaryResult.Fail("还没有可以合并的微总结")
     apiKey ?: return NodeSummaryResult.Fail("还没有注册 API KEY")
     if (apiKey.model.isBlank()) return NodeSummaryResult.Fail("这条 API KEY 没有填模型名")
@@ -171,6 +171,8 @@ object NodeSummarizer {
       apiKey = apiKey.key,
       payload = payload(apiKey.model, microSummaries),
       endpoint = ApiProbe.chatEndpoint(apiKey.url),
+      onRequestResult = onRequestResult,
+      onRequestCancelled = onRequestCancelled,
     )
     return when (result) {
       is DevApiResult.Fail -> NodeSummaryResult.Fail(result.message)

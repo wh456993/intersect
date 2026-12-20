@@ -1,0 +1,127 @@
+{
+  "schema": "intersect.price.presets",
+  "version": 1,
+  "updated_at": "2026-11-29",
+  "note": "官方价格预设(只读参考资料)。软件本身不接服务商账单:这里的每一档价都带来源链接与核实日期,用户需显式「应用」或「复制」后才会参与计价。缺少权威出处的服务商不收录 —— 宁可没有预设,也不编一个价。",
+  "providers": [
+    {
+      "id": "api.deepseek.com",
+      "name": "DeepSeek",
+      "pricing_page": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing"
+    }
+  ],
+  "presets": [
+    {
+      "id": "deepseek-flash",
+      "provider_id": "api.deepseek.com",
+      "provider_name": "DeepSeek",
+      "model": "deepseek-flash",
+      "display_name": "DeepSeek V4.1 Flash",
+      "currency": "CNY",
+      "unit_tokens": 1000000,
+      "type": "time",
+      "timezone": "Asia/Shanghai",
+      "version": 1,
+      "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+      "verified_on": "2026-11-29",
+      "effective_from": "",
+      "note": "空闲时段价 = 高峰时段价的一半。高峰时段为北京时间周一至周五 09:00-12:00、14:00-18:00(不含中国法定节假日);其余时段(含周末与法定节假日全天)为空闲价。法定节假日每年由国务院公告,软件不自行推断 —— 需要用节假日价请在规则里手配节假日窗口。",
+      "base_rate": {
+        "input": 1.0,
+        "cache_hit": 0.02,
+        "cache_miss": 1.0,
+        "output": 4.0,
+        "currency": "CNY",
+        "unit_tokens": 1000000
+      },
+      "periods": [
+        {
+          "id": "peak-morning",
+          "label": "高峰时段(上午)",
+          "days": [1, 2, 3, 4, 5],
+          "start": "09:00",
+          "end": "12:00",
+          "rate": {
+            "input": 2.0,
+            "cache_hit": 0.04,
+            "cache_miss": 2.0,
+            "output": 8.0,
+            "currency": "CNY",
+            "unit_tokens": 1000000
+          }
+        },
+        {
+          "id": "peak-afternoon",
+          "label": "高峰时段(下午)",
+          "days": [1, 2, 3, 4, 5],
+          "start": "14:00",
+          "end": "18:00",
+          "rate": {
+            "input": 2.0,
+            "cache_hit": 0.04,
+            "cache_miss": 2.0,
+            "output": 8.0,
+            "currency": "CNY",
+            "unit_tokens": 1000000
+          }
+        }
+      ]
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "provider_id": "api.deepseek.com",
+      "provider_name": "DeepSeek",
+      "model": "deepseek-v4-pro",
+      "display_name": "DeepSeek V4 Pro",
+      "currency": "CNY",
+      "unit_tokens": 1000000,
+      "type": "time",
+      "timezone": "Asia/Shanghai",
+      "version": 1,
+      "source_url": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+      "verified_on": "2026-11-29",
+      "effective_from": "",
+      "note": "空闲时段价 = 高峰时段价的一半。高峰时段为北京时间周一至周五 09:00-12:00、14:00-18:00(不含中国法定节假日);其余时段(含周末与法定节假日全天)为空闲价。法定节假日每年由国务院公告,软件不自行推断 —— 需要用节假日价请在规则里手配节假日窗口。",
+      "base_rate": {
+        "input": 4.5,
+        "cache_hit": 0.15,
+        "cache_miss": 4.5,
+        "output": 13.5,
+        "currency": "CNY",
+        "unit_tokens": 1000000
+      },
+      "periods": [
+        {
+          "id": "peak-morning",
+          "label": "高峰时段(上午)",
+          "days": [1, 2, 3, 4, 5],
+          "start": "09:00",
+          "end": "12:00",
+          "rate": {
+            "input": 9.0,
+            "cache_hit": 0.30,
+            "cache_miss": 9.0,
+            "output": 27.0,
+            "currency": "CNY",
+            "unit_tokens": 1000000
+          }
+        },
+        {
+          "id": "peak-afternoon",
+          "label": "高峰时段(下午)",
+          "days": [1, 2, 3, 4, 5],
+          "start": "14:00",
+          "end": "18:00",
+          "rate": {
+            "input": 9.0,
+            "cache_hit": 0.30,
+            "cache_miss": 9.0,
+            "output": 27.0,
+            "currency": "CNY",
+            "unit_tokens": 1000000
+          }
+        }
+      ]
+    }
+  ]
+}

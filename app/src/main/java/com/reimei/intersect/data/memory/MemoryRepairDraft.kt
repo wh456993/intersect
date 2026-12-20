@@ -53,6 +53,8 @@ object MemoryRepairDraft {
     "   summary: 记忆正文(字符串)",
     "   score: 0~100 的整数,表示这段内容对后续剧情的重要程度",
     "   covered_rounds: 整数,必须等于输入的轮数",
+    "6. 记忆正文必须用中文写作,不得出现英文句子、英文思考过程或分析过程。",
+    "【强制要求】summary 只能是中文记忆正文,禁止输出任何思考过程、分析过程、英文解释或前缀。一旦包含,视为违规。",
   ).joinToString("\n")
 
   /** 大总结那一段:3 条连续微总结 → 一条主线。 */
@@ -61,11 +63,11 @@ object MemoryRepairDraft {
     "要求:",
     "1. 用第三人称,以「用户」和「角色」称呼双方,只写主线:关系走到哪一步、当前目标、悬而未决的线索。",
     "2. 去掉细节与修饰,不要逐段罗列,不要复述原话,不要编造没有发生过的事。",
-    "3. 长度控制在 10~50 个词。",
+    "3. 长度控制在 40~120 个汉字(中文里约 10~50 个词),按内容多少取合适的长度,不要注水。",
     "4. 只输出一个 JSON 对象,不要代码块、不要解释、不要多余字段。字段如下:",
     "   summary: 主线正文(字符串)",
     "   covered_rounds: 整数,必须等于输入的段数",
-    "【强制要求】summary 只能是中文主线正文,禁止英文思考过程、分析过程或前缀。",
+    "【强制要求】summary 只能是中文主线正文(只能使用中文),禁止输出任何思考过程、分析过程、英文解释或前缀。一旦包含,视为违规。",
   ).joinToString("\n")
 
   /** 大总结请求的 max_tokens:正文上限 + JSON 外壳的余量。 */
@@ -134,6 +136,8 @@ object MemoryRepairDraft {
     userContent: String,
     expectedSegments: Int,
     maxTokens: Int,
+    onRequestResult: (DevApiResult) -> Unit = {},
+    onRequestCancelled: () -> Unit = {},
   ): Result = withContext(Dispatchers.IO) {
     if (expectedSegments <= 0 || userContent.isBlank()) return@withContext Result.Fail(Result.Fail.Reason.Empty)
     if (apiKey == null || apiKey.key.isBlank() || apiKey.model.isBlank() || !ApiKey.isUrlOk(apiKey.url)) {
@@ -155,7 +159,7 @@ object MemoryRepairDraft {
       .put("max_tokens", maxTokens)
       .put("stream", false)
       .toString()
-    when (val response = DevApiClient.chat(apiKey.key, payload, endpoint, followRedirects = false)) {
+    when (val response = DevApiClient.chat(apiKey.key, payload, endpoint, followRedirects = false, onRequestResult = onRequestResult, onRequestCancelled = onRequestCancelled)) {
       is DevApiResult.Fail -> Result.Fail(Result.Fail.Reason.Transport, response.message)
       is DevApiResult.Ok -> {
         val choice = try { JSONObject(response.raw).optJSONArray("choices")?.optJSONObject(0) } catch (_: Exception) { null }

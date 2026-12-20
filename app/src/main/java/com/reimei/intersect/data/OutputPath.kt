@@ -27,15 +27,19 @@ object OutputPath {
   }
 
   /**
-   * 没设定过时的默认保存位置:共享存储根下的 `Download`(主目录下的下载文件夹)。
+   * 没设定过时的默认保存位置:共享存储根下的 `Download/intersect`。
    *
-   * 默认落在 Download 而不是应用私有目录:导出物要能在文件管理器里找到,也要活过卸载;
-   * 而 Download 是每台机器都有的固定位置,不必先问用户要一个。
+   * 为什么不直接用 `Download` 根目录:那是用户自己的下载文件夹,导出物和系统下载混在一起
+   * 既难找又容易被误删。单独一个 `intersect` 子目录只装本应用的导出物。
+   * 目录不存在时 [current] 会自动建出来 —— 在拿到「所有文件访问权限」之后才建得出来。
    */
   fun defaultDir(): File? = runCatching { defaultIn(root()) }.getOrNull()
 
+  /** 默认目录的相对路径(共享存储根下):`Download/intersect`。 */
+  const val DEFAULT_SUBDIR = "Download/intersect"
+
   /** [defaultDir] 的纯逻辑版本:给一个存储根就给出默认目录(不碰 Environment,便于单测)。 */
-  internal fun defaultIn(root: File): File = File(root, "Download")
+  internal fun defaultIn(root: File): File = File(File(root, "Download"), "intersect")
 
   /**
    * 目录此刻能不能写。
@@ -132,7 +136,10 @@ object OutputPath {
 }
 
 /**
- * 用户设定的文件默认路径。空串表示「没设」—— 那时一律用 [OutputPath.defaultDir](Download)。
+ * 用户设定的文件默认路径。空串表示「没设」—— 那时一律用 [OutputPath.defaultDir](`Download/intersect`)。
+ *
+ * 老用户已设定过的路径**原样保留**(不迁移、不重置):设定过的目录能写就继续用它,
+ * 写不进去了才回落到新的默认目录。
  *
  * 与 [LangSetting] 一个套路:一个 prefs 文件、一个 Compose 状态,改完即落盘。
  * 状态是给界面用的:设置页右侧的当前值、备份页的说明行都读它,改完立刻重组。
@@ -178,7 +185,7 @@ object OutputPathSetting {
    * 此刻真的能写进去的保存目录。
    *
    * 设定过的目录优先;没设过、或设定过的目录此刻不可写(设定之后被删、权限被撤),
-   * 一律回落到默认的 Download。两个都写不进去才返回 null,调用方再退回系统选择器。
+   * 一律回落到默认的 `Download/intersect`。两个都写不进去才返回 null,调用方再退回系统选择器。
    */
   fun current(context: Context): File? {
     init(context)
@@ -186,6 +193,16 @@ object OutputPathSetting {
     if (configured != null && configured.isDirectory && OutputPath.canWrite(configured)) {
       return configured
     }
+    return ensureDefaultDir()
+  }
+
+  /**
+   * P0 —— 把默认目录 `Download/intersect` 准备出来(不存在就建);建不出来或写不进去返回 null。
+   *
+   * 「首次优先申请 Download 目录授权」的落点:没授权时这里会返回 null,
+   * 界面([com.reimei.intersect.ui.FilePathPage])据此提示去授权,而不是默默失败。
+   */
+  fun ensureDefaultDir(): File? {
     val fallback = OutputPath.defaultDir() ?: return null
     if (!fallback.isDirectory && !fallback.mkdirs()) return null
     return fallback.takeIf { OutputPath.canWrite(it) }

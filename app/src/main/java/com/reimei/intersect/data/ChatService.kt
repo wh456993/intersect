@@ -6,6 +6,7 @@ import com.reimei.intersect.data.time.InjectSegment
 import com.reimei.intersect.data.time.InjectionPlan
 import com.reimei.intersect.data.time.TimeRounds
 import com.reimei.intersect.data.time.TimeRules
+import com.reimei.intersect.search.DynamicMemory
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -32,6 +33,19 @@ sealed class ChatReply {
 
   data class Fail(val message: String) : ChatReply()
 }
+
+/**
+ * 一次性请求([ChatService.askTurn] / [ChatService.askOnce])的结果。
+ *
+ * 这两个入口以前只把正文交出去,用量就跟着丢失了 —— 前置模型的消耗因此从来没进过统计。
+ * [usage] 为 null 表示服务商没回 usage:调用方应当跳过流水(不编 token 数、不记 0 元假账),
+ * [latencyMs] 是这一次请求的真实耗时,直接进统计的 `latency_ms`。
+ */
+data class AskReply(
+  val text: String,
+  val usage: ApiUsage?,
+  val latencyMs: Long,
+)
 
 /**
  * 请求体里的一条消息:role + content。
@@ -214,6 +228,17 @@ object ChatService {
   }
 
   /**
+   * 动态记忆块(P1):按本轮输入从向量库召回的旧总结,拼成**独立一条** user 消息的正文。
+   *
+   * 与 [snapshotBlock] 的关系:状态快照是固定的(最新 1 大总结 + 最近 3 微总结,永远一样);
+   * 这一块是**按这一轮的话检索出来的**,可能每轮都不同 —— 所以它不能混进快照,也不能进
+   * system:那两处必须逐字节稳定,前缀缓存才有机会命中。位置固定:快照之后、当前提问之前。
+   *
+   * 没有召回时返回空串,调用方据此整条省略(报文回到原来的 3~4 条)。
+   */
+  fun dynamicMemoryBlock(items: List<String>): String = DynamicMemory.blockTexts(items)
+
+  /**
    * 记忆库小节的正文:大总结在前、微总结在后(都是第三人称的「角色过去经历」)。
    *
    * 微总结按**时间顺序**编号:[memory] 里给的是新 → 旧,这里反过来,否则模型会把最新的
@@ -264,9 +289,25 @@ object ChatService {
     /** 接口地址:模型名认不出是哪家时,靠它把服务商认出来(见 [ThinkingToggle.specFor])。 */
     url: String = "",
     stream: Boolean = false,
+    /**
+     * 流式时是否要求服务商在末帧回 usage(`stream_options.include_usage`)。
+     *
+     * 只有流式才有这个东西:非流式响应的 usage 本来就在正文里,多写一个 `stream_options`
+     * 反而会让一部分服务商(不认这个参数的网关)直接回 400。
+     * 服务商不支持时由 [reply] 去掉它重发一次 —— 少记一笔消耗,总好过让整轮对话失败。
+     */
+    includeUsage: Boolean = false,
+    /**
+     * 动态记忆(P1):本轮按用户输入检索出来的旧总结正文(已按条数 / 字数 / token 预算裁好,
+     * 见 [DynamicMemory])。空列表 = 这一轮没有动态记忆,报文与以前一字不差。
+     *
+     * 只影响 [messages] 里那**一条**独立消息,不进 system、不进状态快照 ——
+     * 那两处要逐字节稳定(前缀缓存)。
+     */
+    dynamic: List<String> = emptyList(),
   ): String {
     val messages = JSONArray()
-    messages(friend, history, items, memory, time, meta, world).forEach { message ->
+    messages(friend, history, items, memory, time, meta, world, dynamic).forEach { message ->
       messages.put(JSONObject().put("role", message.role).put("content", message.content))
     }
     val root = JSONObject()
@@ -274,6 +315,9 @@ object ChatService {
       .put("temperature", TEMPERATURE)
       .put("messages", messages)
       .put("stream", stream)
+    if (stream && includeUsage) {
+      root.put("stream_options", JSONObject().put("include_usage", true))
+    }
     // 深度思考按服务商的写法落到请求体上。
     ThinkingToggle.apply(root, model, url, thinking)
     return root.toString()
@@ -296,6 +340,14 @@ object ChatService {
     time: InjectionPlan? = null,
     meta: MetaInfo = MetaInfo.empty(friend.id),
     world: String? = null,
+    /**
+     * 动态记忆(P1):独立成一条消息,放在**固定状态快照之后、当前提问之前**。
+     *
+     * 为什么独立成条而不是并进快照:[snapshotBlock] 里那部分(元信息 + 最新 1 大总结 +
+     * 最近 3 微总结)是每轮都一样的固定快照,并进去就变成了「每轮都变」,前缀缓存会失效;
+     * 单独一条则只影响它自己的字节数。system 与固定快照因此逐字节不变(单测钉住)。
+     */
+    dynamic: List<String> = emptyList(),
   ): List<ChatMessage> {
     val out = mutableListOf<ChatMessage>()
     out += ChatMessage("system", systemWithMemory(friend))
@@ -305,6 +357,10 @@ object ChatService {
     val past = if (current == null) history else history.dropLast(1)
 
     out += ChatMessage("user", snapshotBlock(meta, memory, time, world))
+
+    // 动态记忆:紧接在固定快照之后、最近一轮回复与当前提问之前。没有召回就不发这一条
+    val dynamicText = dynamicMemoryBlock(dynamic)
+    if (dynamicText.isNotEmpty()) out += ChatMessage("user", dynamicText)
 
     // 历史只留最近一轮角色回复(模板的 {{历史对话_最近一轮AI回复}});首轮对话时整条省略
     past.lastOrNull { it.from.id != User.Me.id }
@@ -350,9 +406,12 @@ object ChatService {
    * 一次性自由 prompt 请求(模块 2.4 [com.reimei.intersect.data.world.PreModelEngine] 用它跑回合前置分析)。
    *
    * 与 [reply] 的区别:不带角色卡 / 记忆 / 时间注入,只有一条 user 消息、温度可指定;
-   * 失败返回 null(调用方据此降级),不抛、不写聊天记录、不记调试记录。
+   * 失败抛异常(调用方据此降级),不写聊天记录、不记调试记录。
+   *
+   * 返回值把 usage 与耗时一起带回去:前置模型可以跟主模型共用同一条 KEY,
+   * 消耗必须**分开记**(调用方按 [UsageModelRole.PRE_MODEL] 落流水)。
    */
-  suspend fun askTurn(apiKey: ApiKey, friendId: String, prompt: String): String {
+  suspend fun askTurn(apiKey: ApiKey, friendId: String, prompt: String, onCall: (DevApiResult?, Boolean, Long) -> Unit = { _, _, _ -> }): AskReply {
     require(apiKey.model.isNotBlank() && apiKey.key.isNotBlank() && ApiKey.isUrlOk(apiKey.url)) { "前置模型 API 配置无效" }
     val payload = OpenAiProtocol.singleUserPayload(
       model = apiKey.model,
@@ -361,29 +420,33 @@ object ChatService {
       temperature = com.reimei.intersect.data.world.PreModelEngine.TEMPERATURE,
     )
     val start = System.currentTimeMillis()
-    val result = DevApiClient.chat(apiKey = apiKey.key, payload = payload, endpoint = ApiProbe.chatEndpoint(apiKey.url))
+    val result = DevApiClient.chat(apiKey = apiKey.key, payload = payload, endpoint = ApiProbe.chatEndpoint(apiKey.url),
+      onRequestCancelled = { onCall(null, true, System.currentTimeMillis() - start) },
+      onRequestResult = { onCall(it, false, System.currentTimeMillis() - start) })
+    val elapsed = System.currentTimeMillis() - start
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
       com.reimei.intersect.data.inspect.Inspector.recordRequest(
         friendId = friendId, model = apiKey.model, requestPayload = payload,
         responseText = if (result is DevApiResult.Ok) result.text else "",
         thinkingText = if (result is DevApiResult.Ok) result.reasoning else "",
         errorText = if (result is DevApiResult.Fail) result.message else "",
-        elapsedMs = System.currentTimeMillis() - start,
+        elapsedMs = elapsed,
       )
     }
     return when (result) {
-      is DevApiResult.Ok -> result.text
+      is DevApiResult.Ok -> AskReply(result.text, result.usage, elapsed)
       is DevApiResult.Fail -> throw IllegalStateException(result.message)
     }
   }
 
-  suspend fun askOnce(apiKey: ApiKey, prompt: String, temperature: Double): String? {
+  suspend fun askOnce(apiKey: ApiKey, prompt: String, temperature: Double): AskReply? {
     val payload = OpenAiProtocol.singleUserPayload(
       model = apiKey.model,
       url = apiKey.url,
       prompt = prompt,
       temperature = temperature,
     )
+    val start = System.currentTimeMillis()
     return when (
       val result = DevApiClient.chat(
         apiKey = apiKey.key,
@@ -391,7 +454,7 @@ object ChatService {
         endpoint = ApiProbe.chatEndpoint(apiKey.url),
       )
     ) {
-      is DevApiResult.Ok -> result.text
+      is DevApiResult.Ok -> AskReply(result.text, result.usage, System.currentTimeMillis() - start)
       is DevApiResult.Fail -> null
     }
   }
@@ -408,6 +471,10 @@ object ChatService {
     /** 这个会话的「深度思考」开关(见 [payload])。 */
     thinking: Boolean = false,
     stream: Boolean = false,
+    /** P1 动态记忆(本轮按输入召回的旧总结正文);空列表 = 这一轮没有,见 [messages]。 */
+    dynamic: List<String> = emptyList(),
+    onNetworkFailure: (Boolean) -> Unit = {},
+    onNetworkCall: (DevApiResult?, Boolean, ApiUsage?, Long) -> Unit = { _, _, _, _ -> },
     onDelta: suspend (String, String) -> Unit = { _, _ -> },
   ): ChatReply {
     if (apiKey == null) {
@@ -430,14 +497,53 @@ object ChatService {
       "→ POST ${ApiProbe.chatEndpoint(apiKey.url)} · model=${apiKey.model} · " +
         "深度思考=${if (thinking) "开" else "关"}" +
         "(${ThinkingToggle.describe(apiKey.model, apiKey.url, thinking)}) · " +
-        "历史 ${history.size} 条 · 记忆 ${if (memory == null || memory.isEmpty) "无" else "有"}"
+        "历史 ${history.size} 条 · 记忆 ${if (memory == null || memory.isEmpty) "无" else "有"} · " +
+        "动态记忆 ${dynamic.size} 条"
     )
 
     // 报文先拼出来再发:调试记录要存的就是这一份「最终发出去的原文」,不是重拼一遍
-    val payload = payload(apiKey.model, friend, history, items, memory, time, meta, world, thinking, apiKey.url, stream)
+    val endpoint = ApiProbe.chatEndpoint(apiKey.url)
+    fun buildPayload(includeUsage: Boolean) = payload(
+      model = apiKey.model,
+      friend = friend,
+      history = history,
+      items = items,
+      memory = memory,
+      time = time,
+      meta = meta,
+      world = world,
+      thinking = thinking,
+      url = apiKey.url,
+      stream = stream,
+      // 流式请求默认要求服务商回 usage:没有它这次消耗就等于没记账(见 [StreamUsage])
+      includeUsage = includeUsage,
+      dynamic = dynamic,
+    )
+    var requestPayload = buildPayload(stream)
     val startedAt = System.currentTimeMillis()
-    val result = if (stream) DevApiClient.chatStream(apiKey.key, payload, ApiProbe.chatEndpoint(apiKey.url), onDelta)
-    else DevApiClient.chat(apiKey = apiKey.key, payload = payload, endpoint = ApiProbe.chatEndpoint(apiKey.url))
+    // 每次物理请求在 IO 终态同步发布,包括降级前的失败;返回投递被取消也不会丢账。
+    suspend fun request(body: String): DevApiResult {
+      val start = System.currentTimeMillis()
+      fun publish(result: DevApiResult?, cancelled: Boolean, usage: ApiUsage?) {
+        runCatching { onNetworkCall(result, cancelled, usage, System.currentTimeMillis() - start) }
+        if (cancelled || result is DevApiResult.Fail) runCatching { onNetworkFailure(cancelled) }
+      }
+      return if (stream) DevApiClient.chatStream(apiKey.key, body, endpoint,
+        onRequestResult = { publish(it, false, DevApiClient.usageOf(it)) },
+        onCancelledUsage = { publish(null, true, it) }, onDelta = onDelta)
+      else DevApiClient.chat(apiKey = apiKey.key, payload = body, endpoint = endpoint,
+        onRequestResult = { publish(it, false, DevApiClient.usageOf(it)) },
+        onRequestCancelled = { publish(null, true, null) })
+    }
+    var result = request(requestPayload)
+    // 有服务商不认 stream_options,回了 400:去掉这个参数重发一次。
+    // 统计是旁路功能,不能因为它让整轮对话失败 —— 宁可这次少记一笔,也不能让用户发不出话。
+    // (走到这里说明一个 token 都还没生成,不会重复计费。)
+    if (stream && result is DevApiResult.Fail && StreamUsage.rejectsStreamOptions(result.statusCode, result.message)) {
+      BugLog.log("网络", "! 服务商不接受 stream_options,已去掉该参数重发一次 · model=${apiKey.model}")
+      requestPayload = buildPayload(false)
+      result = request(requestPayload)
+    }
     // 调试记录(Inspector):调试模式关着时 record 内部直接返回 null,盘上不会多一个字节。
     // 写盘是同步的,放到 IO 线程;失败也只吞掉,绝不能影响这一轮对话。
     val elapsed = System.currentTimeMillis() - startedAt
@@ -445,7 +551,7 @@ object ChatService {
       com.reimei.intersect.data.inspect.Inspector.recordRequest(
         friendId = friend.id,
         model = apiKey.model,
-        requestPayload = payload,
+        requestPayload = requestPayload,
         responseText = if (result is DevApiResult.Ok) result.text else "",
         // 思考链也存一份:调试记录里只看得到正文的话,推理模型的思考过程等于没留档
         thinkingText = if (result is DevApiResult.Ok) result.reasoning else "",
@@ -465,6 +571,15 @@ object ChatService {
           "网络",
           "← 成功 ${result.statusCode} · ${result.text.length} 字 · model=${apiKey.model}"
         )
+        // usage 缺失要留痕:不编 token 数、不记假流水,但也不能悄无声息 ——
+        // 否则「这段时间统计里怎么没这笔钱」无从排查。带上请求规模,便于事后估算。
+        if (result.usage == null) {
+          BugLog.log(
+            "统计",
+            "! 服务商未返回 usage:本次消耗无法计量(不记流水) · model=${apiKey.model} · " +
+              "流式=${if (stream) "是" else "否"} · 回复 ${result.text.length} 字"
+          )
+        }
         // 常规日志(INFO):只记规格与耗时,不写正文;正文在详细通道 / Inspector 里
         AppLog.info(
           "网络",

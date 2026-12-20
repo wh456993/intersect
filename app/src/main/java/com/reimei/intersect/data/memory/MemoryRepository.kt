@@ -50,6 +50,11 @@ class MemoryRepository(private val dao: MemoryDao) {
 
   // —— 微总结 ——
 
+  /**
+   * 写一条微总结:uid / 状态 / 来源 / 指纹一次性给齐(P1-2)。
+   *
+   * 新写入永远是 `st=NEW`、`chg=''`:索引管线下一次回填收到它、向量写进去之后才置 `ACT`。
+   */
   suspend fun insertMicro(
     friendId: String,
     fromRound: Int,
@@ -58,14 +63,7 @@ class MemoryRepository(private val dao: MemoryDao) {
     score: Int,
     createdAt: Long = TimeManager.nowSecond(),
   ): Long = dao.insertMicro(
-    MicroSummaryEntity(
-      friendId = friendId,
-      fromRound = fromRound,
-      toRound = toRound,
-      text = text,
-      score = score,
-      createdAt = createdAt,
-    )
+    newMicro(friendId, fromRound, toRound, text, score, createdAt)
   )
 
   suspend fun recentMicro(friendId: String, limit: Int = SNAPSHOT_MICRO_COUNT): List<MicroSummaryEntity> =
@@ -97,14 +95,9 @@ class MemoryRepository(private val dao: MemoryDao) {
     text: String,
     createdAt: Long = TimeManager.nowSecond(),
   ): Long = dao.insertNode(
-    NodeSummaryEntity(
-      friendId = friendId,
-      fromRound = fromRound,
-      toRound = toRound,
-      text = text,
-      createdAt = createdAt,
-    )
+    newNode(friendId, fromRound, toRound, text, createdAt)
   )
+
 
   // —— 清洗脏大总结(开发者面板用) ——
 
@@ -116,16 +109,30 @@ class MemoryRepository(private val dao: MemoryDao) {
   suspend fun scanDirtyNodes(friendId: String): NodeCleanPlan = NodeClean.plan(dao.allNode(friendId))
 
   /**
-   * 执行清洗计划:能洗的就地重写正文,洗不出中文主线的整行删掉。
+   * 执行清洗计划:能洗的就地重写正文,洗不出中文主线的整行立墓碑。
    *
-   * 删掉的道理:那条正文进不了人眼也进不了模型,却会一直挡在请求体里;
+   * 立墓碑而不是物理删:P1-2 之后大总结有稳定 uid,删行要跟向量索引对账。
+   * 洗掉/删掉的道理:那条正文进不了人眼也进不了模型,却会一直挡在请求体里;
    * 删掉之后 `latestNode` 退回到上一条(没有就是空),之后流水线会重新压一段干净的出来。
    */
   suspend fun applyNodeClean(plan: NodeCleanPlan) {
     if (plan.isEmpty) return
-    plan.rewrites.forEach { dao.updateNodeText(it.row.id, it.after) }
+    plan.rewrites.forEach { item ->
+      val text = item.after
+      // 正文变了:换指纹 + 标 MOD/TXT,等下一次回填重算向量
+      dao.updateNodeText(
+        id = item.row.id,
+        text = text,
+        hash = MemoryIds.fingerprint(text),
+        st = MemoryState.MOD,
+        chg = MemoryState.CHG_TEXT,
+      )
+    }
     plan.deletes.forEach { item ->
-      dao.deleteNodeById(item.row.id)
+      val uid = item.row.uid.ifBlank {
+        MemoryIds.nodeUid(item.row.friendId, item.row.fromRound, item.row.toRound)
+      }
+      dao.markNodeDeleted(uid)
       // 删掉的是脏数据,但要留痕:以后看黑匣子能对上「这条大总结怎么没了」
       BugLog.log(
         "总结",
@@ -153,10 +160,17 @@ class MemoryRepository(private val dao: MemoryDao) {
     return fallback
   }
 
-  /** 把总结里带回来的状态改动并进当前行(没有行时不写:元信息总得先有个起点)。 */
-  suspend fun applyMetaUpdate(friendId: String, update: RollingMetaUpdate) {
+  /**
+   * 把总结里带回来的状态改动并进当前行。
+   *
+   * P1 —— 行不存在时(从没在会话里播种过 / 库被清过 / 刚恢复备份)**先建一行再改**:
+   * 以前这里直接 return,模型写回的滚动状态会被静默丢掉(好感度永远不更新)。
+   * [seed] 是建行时的起点(调用方传设置页里的播种元信息),缺省用 [MetaInfo.empty]。
+   */
+  suspend fun applyMetaUpdate(friendId: String, update: RollingMetaUpdate, seed: MetaInfo? = null) {
     if (update.isEmpty) return
-    val row = dao.rollingMeta(friendId) ?: return
+    val base = seed?.copy(friendId = friendId) ?: MetaInfo.empty(friendId)
+    val row = dao.rollingMeta(friendId) ?: RollingMetaCodec.toEntity(base)
     dao.upsertRollingMeta(
       RollingMetaCodec.merge(
         row = row,
@@ -169,11 +183,21 @@ class MemoryRepository(private val dao: MemoryDao) {
     )
   }
 
-  /** 前置结算写回权威元信息,保留其他字段。 */
-  suspend fun applyTurnMeta(friendId: String, favorability: Int, buffs: Set<String>) {
-    val row = dao.rollingMeta(friendId) ?: return
+  /**
+   * 前置结算写回权威元信息,保留其他字段。
+   *
+   * P1 —— 行不存在时也建一行(以 [seed] 为起点),不再静默丢掉这次写回。
+   */
+  suspend fun applyTurnMeta(
+    friendId: String,
+    favorability: Int,
+    buffs: Set<String>,
+    seed: MetaInfo? = null,
+  ) {
+    val base = seed?.copy(friendId = friendId) ?: MetaInfo.empty(friendId)
+    val row = dao.rollingMeta(friendId) ?: RollingMetaCodec.toEntity(base)
     val meta = RollingMetaCodec.toMetaInfo(row).copy(
-      favorability = favorability,
+      favorability = favorability.coerceIn(0, 100),
       buffs = buffs.filter { it in MetaInfo.BUFF_VOCAB }.sorted(),
     )
     dao.upsertRollingMeta(RollingMetaCodec.toEntity(meta))
@@ -195,19 +219,58 @@ class MemoryRepository(private val dao: MemoryDao) {
     dao.deleteMicro(friendId)
     dao.deleteNode(friendId)
     dao.deleteRollingMeta(friendId)
+    // P2:角色都没了,权重表也一并清掉(权重引用的是总结 uid,留着就是孤儿)
+    dao.deleteWeights(friendId)
   }
 
   /**
-   * 删消息 / 回滚之后收尾:把覆盖范围超出**当前轮数** [rounds] 的微总结与大总结清掉。
+   * 删消息 / 回滚之后收尾:把覆盖范围超出**当前轮数** [rounds] 的微总结与大总结**立墓碑**。
    *
-   * 轻量架构不做内容哈希,所以只能粗粒度地按轮次区间裁剪 —— 但至少不会再把「已经删掉的
-   * 那段剧情」继续当记忆注入,也不会让写水位卡在旧数值上、把之后的新总结全部吞掉。
+   * 不再物理删(P1-2):墓碑行读不出来、不进请求体,但向量索引里那条还在,
+   * 等后台回填把陈旧向量清掉之后统一物理删除 —— 否则两边会对不上。
+   *
+   * P2:墓碑化之后顺手清掉这个角色已经失效的权重行(uid 不再对应任何有效总结的那部分)。
    */
   suspend fun trimBeyond(friendId: String, rounds: Int) {
     val limit = rounds.coerceAtLeast(0)
-    dao.deleteMicroBeyond(friendId, limit)
-    dao.deleteNodeBeyond(friendId, limit)
+    dao.markMicroBeyond(friendId, limit)
+    dao.markNodeBeyond(friendId, limit)
+    dao.pruneWeights(friendId)
   }
+
+  // —— 权重表(P2:动态召回命中统计) ——
+
+  /** 这个角色全部权重行(动态召回读它当排序输入)。 */
+  suspend fun weights(friendId: String): List<MemoryWeightEntity> = dao.weightsOf(friendId)
+
+  /**
+   * 记一次动态召回命中:命中次数 +1,权重按 [MemoryRanking.weightOf] 重新折算。
+   *
+   * 只增不减(没有命中不会扣分 —— 没被问到不等于这条记忆没用);
+   * 总结 uid 消失时由 [trimBeyond] / [clear] 与 [MemoryRepair] 清掉整行。
+   */
+  suspend fun recordRecalls(friendId: String, uids: List<String>, now: Long = TimeManager.nowSecond()) {
+    if (uids.isEmpty()) return
+    val existing = dao.weightsOf(friendId).associateBy { it.uid }
+    uids.distinct().forEach { uid ->
+      val hits = (existing[uid]?.hits ?: 0) + 1
+      dao.upsertWeight(
+        MemoryWeightEntity(
+          uid = uid,
+          friendId = friendId,
+          hits = hits,
+          weight = com.reimei.intersect.search.MemoryRanking.weightOf(hits),
+          updatedAt = now,
+        )
+      )
+    }
+  }
+
+  /** 这个角色的全部有效微总结(跨角色查询用不到 friendId,给后台索引回填)。 */
+  suspend fun activeMicroAll(): List<MicroSummaryEntity> = dao.activeMicroAll()
+
+  /** 这个角色的全部有效大总结(给后台索引回填)。 */
+  suspend fun activeNodeAll(): List<NodeSummaryEntity> = dao.activeNodeAll()
 
   companion object {
     /** 请求体里注入最近几条微总结。 */
@@ -215,6 +278,48 @@ class MemoryRepository(private val dao: MemoryDao) {
 
     /** 几条微总结合成一条主线大总结。 */
     const val NODE_MICRO_COUNT = 3
+
+    /** 造一条待写入的微总结行(不落库):uid / 来源 / 指纹按同一套规则算好(P1-2)。 */
+    fun newMicro(
+      friendId: String,
+      fromRound: Int,
+      toRound: Int,
+      text: String,
+      score: Int,
+      createdAt: Long,
+    ): MicroSummaryEntity = MicroSummaryEntity(
+      friendId = friendId,
+      fromRound = fromRound,
+      toRound = toRound,
+      text = text,
+      score = score,
+      createdAt = createdAt,
+      uid = MemoryIds.microUid(friendId, fromRound, toRound),
+      st = MemoryState.NEW,
+      src = MemoryState.SRC_MICRO,
+      chg = MemoryState.CHG_NONE,
+      hash = MemoryIds.fingerprint(text),
+    )
+
+    /** 造一条待写入的大总结行(不落库):uid / 来源 / 指纹按同一套规则算好(P1-2)。 */
+    fun newNode(
+      friendId: String,
+      fromRound: Int,
+      toRound: Int,
+      text: String,
+      createdAt: Long,
+    ): NodeSummaryEntity = NodeSummaryEntity(
+      friendId = friendId,
+      fromRound = fromRound,
+      toRound = toRound,
+      text = text,
+      createdAt = createdAt,
+      uid = MemoryIds.nodeUid(friendId, fromRound, toRound),
+      st = MemoryState.NEW,
+      src = MemoryState.SRC_NODE,
+      chg = MemoryState.CHG_NONE,
+      hash = MemoryIds.fingerprint(text),
+    )
 
     @Volatile
     private var instance: MemoryRepository? = null

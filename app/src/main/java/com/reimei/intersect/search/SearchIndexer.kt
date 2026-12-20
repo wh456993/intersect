@@ -11,6 +11,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.reimei.intersect.data.ChatStore
 import com.reimei.intersect.data.MemoryStore
+import com.reimei.intersect.data.memory.MemoryDb
+import com.reimei.intersect.data.memory.MemoryIds
+import com.reimei.intersect.data.memory.MemoryState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,14 +23,19 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * 后台索引回填管线:把本地语料(聊天消息 + 即时记忆总结)灌进 vectors 表。
+ * 后台索引回填管线:把本地语料(聊天消息 + 即时记忆总结 + memory.db 的微 / 大总结)灌进 vectors 表。
  *
  * 职责三件事:
- * 1. **快照**([snapshot]):从 [ChatStore]/[MemoryStore] 收出当前全部可检索文档;
+ * 1. **快照**([snapshot]):从 [ChatStore]/[MemoryStore]/[MemoryDb] 收出当前全部可检索文档;
  * 2. **回填**([backfill]):增量向量化入库 —— 内容没变且已有向量的行跳过,变了的重算,
- *    快照里已消失的行删除;
+ *    快照里已消失的行删除;写完之后把 memory.db 里对应的行回写成 `st=ACT`,
+ *    并物理删掉已经立过墓碑(`st=DEL`)的总结行(两边由此对齐);
  * 3. **迁移**([ensureModelVersion]):启动时比对 [EmbeddingEngine.MODEL_VERSION],
  *    不符就清空重算 —— 旧向量与新模型不在同一向量空间,留着只会污染排序。
+ *
+ * 记忆库的向量 id 用的是**稳定 uid**(`MIC|...` / `NOD|...`,见 [MemoryIds]),
+ * 所以修复 / 重建之后同一区间的总结还是同一条向量,内容变了只会被重算、不会凭空多一条。
+ * metadata_tags 里带 `source=memory_micro` / `memory_node`、`friendId`、`tier`、`from`、`to`、`hash`。
  *
  * 降级红线:ONNX 引擎不可用时文档**照样入库(空向量)** —— 字面检索(精确/模糊)读的是
  * 行里的 content,不受向量缺失影响;向量路按维度自动跳过空向量([HybridSearchEngine])。
@@ -60,6 +68,11 @@ object SearchIndexer {
     val content: String,
     val sourceType: String,
     val tags: JSONObject,
+    /** 记忆库来的文档:回写状态要用的 uid / 正文指纹;聊天与旧即时记忆为 null。 */
+    val memoryUid: String? = null,
+    val memoryHash: String? = null,
+    /** 微总结 = true,大总结 = false(只在 [memoryUid] 非空时有意义)。 */
+    val memoryMicro: Boolean = false,
   )
 
   /** 既有行的判变摘要:内容 + 模型版本 + 是否已带向量。 */
@@ -145,42 +158,99 @@ object SearchIndexer {
   /**
    * 当前全部可检索文档:
    * - 每条**聊天消息**一条(id=`chat:{friendId}:{消息下标}`,来源 "chat");
-   * - 每条**即时记忆总结**一条(id=`mem:{friendId}:{记忆id}`,来源 "memory")。
+   * - 每条**旧即时记忆总结**一条(id=`mem:{friendId}:{记忆id}`,来源 "memory") —— 只读兼容层,保留;
+   * - 每条 **memory.db 微总结**一条(id=稳定 uid,来源 "memory_micro");
+   * - 每条 **memory.db 大总结**一条(id=稳定 uid,来源 "memory_node")。
    *
-   * id 用来源数据的稳定标识:总结自带 id;消息没有 id,只能用下标 —— 消息删除/回滚会让
-   * 下标移位,靠 [backfill] 的「内容变了就重算 + 快照外的行删除」兜住,不会留下错位旧行。
-   * metadata_tags 统一带 `source` 与 `friendId`,上层可按需过滤(如 {"source":"memory"})。
+   * 聊天消息的 id 只能用下标(消息没有 id):删除/回滚会让下标移位,靠 [backfill] 的
+   * 「内容变了就重算 + 快照外的行删除」兜住,不会留下错位旧行。
+   * 记忆库的 uid 与区间绑定(见 [MemoryIds]),所以那块不存在移位问题。
+   *
+   * 墓碑(`st=DEL`)的总结不收:它已经被删了,不该再被搜出来。
    */
-  private fun snapshot(context: Context): List<IndexDoc> {
+  private suspend fun snapshot(context: Context): List<IndexDoc> {
     val out = ArrayList<IndexDoc>()
-    val chats = ChatStore.load(context) ?: return out
-    for (chat in chats) {
-      val friendId = chat.friend.id
-      chat.msgs.forEachIndexed { index, msg ->
-        val text = msg.text.trim()
-        if (text.isEmpty()) return@forEachIndexed
-        out.add(
-          IndexDoc(
-            id = "chat:$friendId:$index",
-            content = text,
-            sourceType = "chat",
-            tags = JSONObject().put("source", "chat").put("friendId", friendId),
+    val chats = ChatStore.load(context)
+    if (chats != null) {
+      for (chat in chats) {
+        val friendId = chat.friend.id
+        chat.msgs.forEachIndexed { index, msg ->
+          val text = msg.text.trim()
+          if (text.isEmpty()) return@forEachIndexed
+          out.add(
+            IndexDoc(
+              id = "chat:$friendId:$index",
+              content = text,
+              sourceType = "chat",
+              tags = JSONObject().put("source", "chat").put("friendId", friendId),
+            )
           )
-        )
-      }
-      val summaries = MemoryStore.load(context, friendId).summaries
-      for (memory in summaries) {
-        val text = memory.text.trim()
-        if (text.isEmpty()) continue
-        out.add(
-          IndexDoc(
-            id = "mem:$friendId:${memory.id}",
-            content = text,
-            sourceType = "memory",
-            tags = JSONObject().put("source", "memory").put("friendId", friendId),
+        }
+        val summaries = MemoryStore.load(context, friendId).summaries
+        for (memory in summaries) {
+          val text = memory.text.trim()
+          if (text.isEmpty()) continue
+          out.add(
+            IndexDoc(
+              id = "mem:$friendId:${memory.id}",
+              content = text,
+              sourceType = "memory",
+              tags = JSONObject().put("source", "memory").put("friendId", friendId),
+            )
           )
-        )
+        }
       }
+    }
+
+    // memory.db 的微总结 / 大总结:向量 id 用稳定 uid
+    val dao = runCatching { MemoryDb.getInstance(context).memory() }.getOrNull() ?: return out
+    val micros = runCatching { dao.activeMicroAll() }.getOrElse { return out }
+    for (row in micros) {
+      val text = row.text.trim()
+      if (text.isEmpty()) continue
+      val uid = row.uid.ifBlank { MemoryIds.microUid(row.friendId, row.fromRound, row.toRound) }
+      val hash = row.hash.ifBlank { MemoryIds.fingerprint(row.text) }
+      out.add(
+        IndexDoc(
+          id = uid,
+          content = text,
+          sourceType = MemoryState.SOURCE_MICRO,
+          tags = JSONObject()
+            .put("source", MemoryState.SOURCE_MICRO)
+            .put("friendId", row.friendId)
+            .put("tier", MemoryState.tierOf(MemoryState.SRC_MICRO))
+            .put("from", row.fromRound)
+            .put("to", row.toRound)
+            .put("hash", hash),
+          memoryUid = uid,
+          memoryHash = hash,
+          memoryMicro = true,
+        )
+      )
+    }
+    val nodes = runCatching { dao.activeNodeAll() }.getOrElse { return out }
+    for (row in nodes) {
+      val text = row.text.trim()
+      if (text.isEmpty()) continue
+      val uid = row.uid.ifBlank { MemoryIds.nodeUid(row.friendId, row.fromRound, row.toRound) }
+      val hash = row.hash.ifBlank { MemoryIds.fingerprint(row.text) }
+      out.add(
+        IndexDoc(
+          id = uid,
+          content = text,
+          sourceType = MemoryState.SOURCE_NODE,
+          tags = JSONObject()
+            .put("source", MemoryState.SOURCE_NODE)
+            .put("friendId", row.friendId)
+            .put("tier", MemoryState.tierOf(MemoryState.SRC_NODE))
+            .put("from", row.fromRound)
+            .put("to", row.toRound)
+            .put("hash", hash),
+          memoryUid = uid,
+          memoryHash = hash,
+          memoryMicro = false,
+        )
+      )
     }
     return out
   }
@@ -200,6 +270,7 @@ object SearchIndexer {
   suspend fun backfill(context: Context) = withContext(Dispatchers.IO) {
     val app = context.applicationContext
     val dao = VectorDb.getInstance(app).vectors()
+    val memory = runCatching { MemoryDb.getInstance(app).memory() }.getOrNull()
 
     val existing = HashMap<String, ExistingRow>()
     var offset = 0
@@ -249,6 +320,26 @@ object SearchIndexer {
     // 陈旧行清理:源数据里已经没有的 id 一律删掉
     val stale = existing.keys.filter { it !in docIds }
     if (stale.isNotEmpty()) dao.deleteByIds(stale)
+
+    // 记忆库状态回写:这一趟对过的行(新写的 + 本来就对得上的)置 ACT。
+    // SQL 里带上 hash 条件 —— 索引期间正文又被改过的行不会被错误地标成「已对齐」。
+    if (memory != null) {
+      var acted = 0
+      for (doc in docs) {
+        val uid = doc.memoryUid ?: continue
+        val hash = doc.memoryHash ?: continue
+        val changed = if (doc.memoryMicro) {
+          memory.markMicroIndexed(uid, hash)
+        } else {
+          memory.markNodeIndexed(uid, hash)
+        }
+        if (changed > 0) acted++
+      }
+      // 墓碑清理:向量已经清过的总结行现在才物理删(两边因此对齐)
+      val purged = runCatching { memory.purgeDeletedMicro() + memory.purgeDeletedNode() }
+        .getOrDefault(0)
+      Log.i(TAG, "memory.db synced: acted=$acted purged=$purged")
+    }
 
     Log.i(
       TAG,

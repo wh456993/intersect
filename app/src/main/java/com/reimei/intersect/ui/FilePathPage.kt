@@ -53,10 +53,14 @@ import kotlinx.coroutines.withContext
  * 三种设定方式:
  * - [DirectoryBrowser] 逐层进目录(从共享存储根开始,「上一级」停在根上,不让人上到 /storage);
  * - 手动输入绝对路径(给 SD 卡这类挂载点名不在共享存储里的位置用);
- * - 清除设定,回到默认的 Download 目录。
+ * - 清除设定,回到默认的 Download/intersect 目录。
  *
- * 未设定时导出直接写进 Download(主目录下的下载文件夹),不再弹选择器;
+ * 未设定时导出直接写进 `Download/intersect`(主目录下下载文件夹里的 intersect 子目录),不再弹选择器;
  * 设定值会落盘([OutputPathSetting]),下次启动照样生效。
+ *
+ * P0 —— 这一页同时是**文件权限管理页**:目录授权状态查看 / 去授权 / 修改保存位置都在这里。
+ * 首次进来先把默认目录 `Download/intersect` 建出来;建不出来(没授权)就在顶部提示去授权。
+ * 修改保存位置时若还没授权,先引导授权再继续 —— 没权限选了也写不进去。
  */
 @Composable
 fun FilePathPage(
@@ -81,6 +85,18 @@ fun FilePathPage(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
   val hasAllFiles = remember(checkStamp) { context.hasAllFilesAccess() }
+  // 没授权时先去把默认目录建出来(建不出来就是 null → 顶部提示去授权)
+  val defaultReady = remember(checkStamp) { OutputPathSetting.ensureDefaultDir() != null }
+  // P0 —— 修改保存位置时才按需要权限:没授权就引导去授权,不直接让用户白选一场
+  val ensureAccess: () -> Boolean = {
+    if (hasAllFiles) {
+      true
+    } else {
+      toast(context, "还没有文件访问权限,请先授权")
+      context.launchTaskGuide(prefs, PermTask.AllFiles)
+      false
+    }
+  }
 
   val directory = browsing
   if (directory != null) {
@@ -88,9 +104,13 @@ fun FilePathPage(
       start = directory,
       onCancel = { browsing = null },
       onPick = { dir ->
-        val reason = OutputPathSetting.set(context, dir.absolutePath)
-        browsing = null
-        if (reason == null) toast(context, "已保存到这个文件夹") else notice = reason
+        if (!ensureAccess()) {
+          browsing = null
+        } else {
+          val reason = OutputPathSetting.set(context, dir.absolutePath)
+          browsing = null
+          if (reason == null) toast(context, "已保存到这个文件夹") else notice = reason
+        }
       }
     )
     return
@@ -113,8 +133,30 @@ fun FilePathPage(
         .navigationBarsPadding()
         .padding(horizontal = 12.dp, vertical = 12.dp)
     ) {
-      // 没拿到「所有文件访问权限」时才需要提一句:没有它,浏览器可能连读都读不到
-      if (!hasAllFiles) {
+      // P0 —— 目录授权状态:查看 / 授权都在这一页(没授权时修改保存位置会被引导回来)
+      SettingsGroup {
+        Column(Modifier.padding(16.dp)) {
+          Text("文件访问授权", fontSize = 12.sp, color = AppTheme.colors.textSecondary)
+          Spacer(Modifier.height(6.dp))
+          Text(
+            if (hasAllFiles) "已授权" else "未授权",
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = if (hasAllFiles) AppTheme.colors.textPrimary else AppTheme.colors.badge
+          )
+        }
+        if (!hasAllFiles) {
+          SettingsDivider()
+          PathActionRow(title = "去授权") {
+            context.launchTaskGuide(prefs, PermTask.AllFiles)
+          }
+        }
+      }
+      SettingsGroupGap()
+
+      // 没拿到「所有文件访问权限」时才需要提一句:没有它,浏览器可能连读都读不到,
+      // 默认的 Download/intersect 也建不出来
+      if (!hasAllFiles || !defaultReady) {
         SettingsGroup {
           Column(Modifier.padding(16.dp)) {
             Text(
@@ -138,7 +180,7 @@ fun FilePathPage(
           Text("当前路径", fontSize = 12.sp, color = AppTheme.colors.textSecondary)
           Spacer(Modifier.height(6.dp))
           val configured = OutputPathSetting.path
-          // 未设定时显示的是真正会被写进去的那个目录(Download),不是空着一行
+          // 未设定时显示的是真正会被写进去的那个目录(Download/intersect),不是空着一行
           val shown = OutputPathSetting.current(context)?.absolutePath ?: configured
           Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -165,7 +207,7 @@ fun FilePathPage(
           SettingsDivider()
           PathActionRow(title = "清除设定", tint = AppTheme.colors.badge) {
             OutputPathSetting.clear(context)
-            toast(context, "已清除设定,导出会直接写进 Download")
+            toast(context, "已清除设定,导出会直接写进 Download/intersect")
           }
         }
       }
@@ -177,12 +219,16 @@ fun FilePathPage(
       initial = OutputPathSetting.path,
       onDismiss = { editing = false },
       onConfirm = { text ->
-        val reason = OutputPathSetting.set(context, text)
-        if (reason == null) {
-          editing = false
-          toast(context, "已保存到这个文件夹")
+        if (!ensureAccess()) {
+          null
+        } else {
+          val reason = OutputPathSetting.set(context, text)
+          if (reason == null) {
+            editing = false
+            toast(context, "已保存到这个文件夹")
+          }
+          reason
         }
-        reason
       }
     )
   }

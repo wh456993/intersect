@@ -14,6 +14,10 @@ import com.reimei.intersect.data.Pricing
 import com.reimei.intersect.data.TimeManager
 import com.reimei.intersect.data.TokenEstimator
 import com.reimei.intersect.data.UsageLog
+import com.reimei.intersect.data.UsageCharacters
+import com.reimei.intersect.data.UsageModelRole
+import com.reimei.intersect.data.UsageProviders
+import com.reimei.intersect.search.SearchIndexer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -193,6 +197,13 @@ object MemoryRepair {
     val micros: List<MicroSummaryEntity>,
     val nodes: List<NodeSummaryEntity>,
     val rolling: RollingMetaEntity?,
+    /**
+     * 这次修复/快照对应的任务 id(P0-U3 加)。
+     *
+     * 报告状态文件里记的 taskId 与后快照里记的是同一个值 —— 报告靠它把「前后两份」
+     * 对到同一次修复上。旧备份/旧快照没有这一项,读出来是空串。
+     */
+    val taskId: String = "",
   ) {
     val isEmpty: Boolean get() = micros.isEmpty() && nodes.isEmpty() && rolling == null
   }
@@ -214,8 +225,14 @@ object MemoryRepair {
     if (!dir.exists() && !dir.mkdirs()) error("建不了备份目录")
     val file = File(dir, "${safeName(backup.friendId)}-${backup.createdAt}.json")
     file.writeText(toJson(backup).toString(), Charsets.UTF_8)
-    // 只留最近 MAX_BACKUPS 份:备份是低频回滚用的,不是归档
-    files(context, backup.friendId).drop(MAX_BACKUPS).forEach { runCatching { it.delete() } }
+    // 只留最近 MAX_BACKUPS 份:备份是低频回滚用的,不是归档。
+    // P0-U3:还被「待处理 / 生成中」的修复报告引用的快照**不删** —— 删了报告就没得对比。
+    val protectedPaths = runCatching { MemoryRepairReport.protectedPaths(context, backup.friendId) }
+      .getOrDefault(emptySet())
+    files(context, backup.friendId)
+      .drop(MAX_BACKUPS)
+      .filter { it.absolutePath !in protectedPaths }
+      .forEach { runCatching { it.delete() } }
     return file
   }
 
@@ -238,6 +255,8 @@ object MemoryRepair {
     put("format", 1)
     put("friendId", backup.friendId)
     put("createdAt", backup.createdAt)
+    // P0-U3:taskId 把「同一份快照」和报告状态对上;没有任务的快照写空串
+    put("taskId", backup.taskId)
     put("micros", JSONArray().apply {
       backup.micros.forEach { row ->
         put(JSONObject().apply {
@@ -246,6 +265,9 @@ object MemoryRepair {
           put("text", row.text)
           put("score", row.score)
           put("createdAt", row.createdAt)
+          // P1-2:稳定 uid 与正文指纹一起入快照 —— 同区间沿用同一 uid,内容变了只改状态
+          put("uid", uidOf(row))
+          put("hash", MemoryIds.fingerprint(row.text))
         })
       }
     })
@@ -256,6 +278,8 @@ object MemoryRepair {
           put("toRound", row.toRound)
           put("text", row.text)
           put("createdAt", row.createdAt)
+          put("uid", uidOf(row))
+          put("hash", MemoryIds.fingerprint(row.text))
         })
       }
     })
@@ -286,6 +310,14 @@ object MemoryRepair {
           text = text,
           score = item.optInt("score", MicroSummarizer.SCORE_DEFAULT),
           createdAt = item.optLong("createdAt"),
+          // 旧备份(没存 uid / hash)按同一套规则现算,不报错
+          uid = item.optString("uid").ifBlank {
+            MemoryIds.microUid(friendId, item.optInt("fromRound"), item.optInt("toRound"))
+          },
+          st = MemoryState.NEW,
+          src = MemoryState.SRC_MICRO,
+          chg = MemoryState.CHG_TEXT,
+          hash = item.optString("hash").ifBlank { MemoryIds.fingerprint(text) },
         )
       }
     }
@@ -299,6 +331,13 @@ object MemoryRepair {
           toRound = item.optInt("toRound"),
           text = text,
           createdAt = item.optLong("createdAt"),
+          uid = item.optString("uid").ifBlank {
+            MemoryIds.nodeUid(friendId, item.optInt("fromRound"), item.optInt("toRound"))
+          },
+          st = MemoryState.NEW,
+          src = MemoryState.SRC_NODE,
+          chg = MemoryState.CHG_TEXT,
+          hash = item.optString("hash").ifBlank { MemoryIds.fingerprint(text) },
         )
       }
     }
@@ -314,7 +353,7 @@ object MemoryRepair {
         updatedAt = item.optLong("updatedAt"),
       )
     }
-    return Backup(friendId, obj.optLong("createdAt"), micros, nodes, rolling)
+    return Backup(friendId, obj.optLong("createdAt"), micros, nodes, rolling, obj.optString("taskId"))
   }
 
   /**
@@ -331,13 +370,19 @@ object MemoryRepair {
         val dao = db.memory()
         dao.deleteMicro(backup.friendId)
         dao.deleteNode(backup.friendId)
-        backup.micros.forEach { dao.insertMicro(it.copy(id = 0)) }
-        backup.nodes.forEach { dao.insertNode(it.copy(id = 0)) }
+        backup.micros.forEach { dao.insertMicro(normalizeMicro(it, backup.friendId)) }
+        backup.nodes.forEach { dao.insertNode(normalizeNode(it, backup.friendId)) }
         backup.rolling?.let { dao.upsertRollingMeta(it) }
+        // P2:整表写回之后,清掉这个角色已经失效的权重行(uid 不再对应任何有效总结)
+        dao.pruneWeights(backup.friendId)
       }
     }.isSuccess
     // 恢复也是不可逆操作(覆盖当前记忆),与重建一样留痕
     if (ok) {
+      // 恢复回来的行全部置 NEW + TXT:库里内容与向量索引已对不上,得让回填重新对一遍
+      runCatching { SearchIndexer.scheduleOnce(context.applicationContext) }
+      // 覆盖掉了记忆,手上那份还没生成的修复报告(前后快照)已经失去对照意义 → 清掉
+      runCatching { MemoryRepairReport.clear(context.applicationContext, friendId) }
       BugLog.log(
         "总结",
         "记忆修复:恢复备份 friend=$friendId · ${backup.micros.size} 条微总结 + " +
@@ -374,6 +419,10 @@ object MemoryRepair {
       val promptTokens: Int,
       val completionTokens: Int,
       val backup: File,
+      /** P0-U3 修复后快照(报告拿它当「整理后」那一半);写不出来时为 null,报告就生成不了。 */
+      val after: File? = null,
+      /** 这次修复的任务 id(报告状态文件里记的是同一个值)。 */
+      val taskId: String = "",
     ) : Outcome()
 
     /**
@@ -465,6 +514,8 @@ object MemoryRepair {
   ): Outcome = withContext(Dispatchers.IO) {
     val appContext = context.applicationContext
     val snapshotCount = messageCount()
+    // P0-U3:这次修复的任务 id —— 修复后快照与报告状态文件都记它,靠它把前后两份对起来
+    val taskId = java.util.UUID.randomUUID().toString()
 
     // 1) 先备份:备份写不出来就一步都不做
     val backup = runCatching { snapshot(appContext, friendId) }.getOrElse { error ->
@@ -487,11 +538,13 @@ object MemoryRepair {
     val micros = mutableListOf<MicroSummaryEntity>()
 
     fun recordUsage(usage: ApiUsage?) {
-      usage ?: return
-      promptTokens += usage.promptTokens
-      completionTokens += usage.completionTokens
-      UsageLog.record(appContext, apiKey.id, apiKey.model, friendId, usage)
+      if (usage != null) {
+        promptTokens += usage.promptTokens
+        completionTokens += usage.completionTokens
+      }
     }
+
+    val requestUsage = MemoryRequestUsage(appContext, apiKey, friendId, UsageModelRole.MEMORY_REPAIR)
 
     // 2) 逐批重建微总结(内存里攒着,不落库)
     plan.batches.forEach { batch ->
@@ -506,6 +559,8 @@ object MemoryRepair {
           userContent = MemoryRepairDraft.microUserContent(texts),
           expectedSegments = batch.count,
           maxTokens = MicroSummarizer.requestMaxTokens(plan.maxTokens),
+          onRequestResult = requestUsage::result,
+          onRequestCancelled = requestUsage::cancelled,
         )
       ) {
         is MemoryRepairDraft.Result.Fail -> return@withContext Outcome.Fail(
@@ -527,7 +582,7 @@ object MemoryRepair {
               backup = backupFile,
             )
           }
-          micros += MicroSummaryEntity(
+          micros += MemoryRepository.newMicro(
             friendId = friendId,
             fromRound = batch.fromRound,
             toRound = batch.toRound,
@@ -555,6 +610,8 @@ object MemoryRepair {
           userContent = MemoryRepairDraft.nodeUserContent(source.map { it.text }),
           expectedSegments = source.size,
           maxTokens = MemoryRepairDraft.NODE_REQUEST_MAX_TOKENS,
+          onRequestResult = requestUsage::result,
+          onRequestCancelled = requestUsage::cancelled,
         )
       ) {
         is MemoryRepairDraft.Result.Fail -> return@withContext Outcome.Fail(
@@ -576,7 +633,7 @@ object MemoryRepair {
               backup = backupFile,
             )
           }
-          nodes += NodeSummaryEntity(
+          nodes += MemoryRepository.newNode(
             friendId = friendId,
             fromRound = group.fromRound,
             toRound = group.toRound,
@@ -605,10 +662,25 @@ object MemoryRepair {
       "记忆修复:全量重建 friend=$friendId · ${micros.size} 条微总结 + ${nodes.size} 条大总结 · " +
         "调用 $done 次 · 备份 ${backupFile.name}",
     )
-    Outcome.Ok(micros.size, nodes.size, done, promptTokens, completionTokens, backupFile)
+    // 修复后快照(P0-U3):写进 memory-repair/after/ 子目录 —— 不进备份列表、不参与轮转。
+    // 写不出来不当失败:修复本身已经提交,只是之后报告没法生成(状态会停在「无待处理」)。
+    val afterFile = runCatching {
+      MemoryRepairReport.writeAfter(appContext, snapshot(appContext, friendId), taskId)
+    }.getOrNull()
+    Outcome.Ok(micros.size, nodes.size, done, promptTokens, completionTokens, backupFile, afterFile, taskId)
   }
 
-  /** 事务性替换这个角色的微总结与大总结(滚动状态不动)。 */
+  /**
+   * 事务性替换这个角色的微总结与大总结(滚动状态不动)。
+   *
+   * P1-2 —— 不再是「删表重写」,而是**按 uid 对齐**:
+   * - 同 uid 且指纹相同:一行不改(不白重算向量);
+   * - 同 uid 但指纹不同:就地改写正文并置 `MOD` / `TXT`;
+   * - 新 uid:插入并置 `NEW`;
+   * - 旧库里有、新结果里没了的 uid:立墓碑(`DEL`),不物理删 —— 向量要等回填清。
+   *
+   * 事务提交后再排一次索引回填(还是充电 + 息屏才跑,不抢前台)。
+   */
   private suspend fun replaceAll(
     context: Context,
     friendId: String,
@@ -618,12 +690,114 @@ object MemoryRepair {
     val db = MemoryDb.getInstance(context)
     db.withTransaction {
       val dao = db.memory()
-      dao.deleteMicro(friendId)
-      dao.deleteNode(friendId)
-      micros.forEach { dao.insertMicro(it.copy(id = 0)) }
-      nodes.forEach { dao.insertNode(it.copy(id = 0)) }
+
+      val oldMicros = dao.allMicroWithTombstones(friendId).associateBy { uidOf(it) }
+      val newMicroUids = micros.map { uidOf(it) }.toSet()
+      for (row in micros) {
+        val uid = uidOf(row)
+        val hash = MemoryIds.fingerprint(row.text)
+        val old = oldMicros[uid]
+        val plan = MemoryState.planFor(
+          old?.let { MemoryState.RowKey(uid, it.hash, it.st, it.chg) }, hash
+        )
+        when {
+          old == null -> dao.insertMicro(
+            row.copy(
+              id = 0, uid = uid, hash = hash,
+              st = plan.state, src = MemoryState.SRC_MICRO, chg = plan.change,
+            )
+          )
+          // 内容变了,或者这一行本来立了墓碑、现在又被重新总结出来 → 就地改写,id 不变
+          plan.state == MemoryState.MOD || old.st == MemoryState.DEL -> dao.updateMicroByUid(
+            uid = uid,
+            text = row.text,
+            score = row.score,
+            createdAt = row.createdAt,
+            hash = hash,
+            st = if (old.st == MemoryState.DEL) MemoryState.NEW else plan.state,
+            chg = if (old.st == MemoryState.DEL) MemoryState.CHG_NONE else plan.change,
+            src = MemoryState.SRC_MICRO,
+          )
+          // 同 uid 同指纹:原样不动,不白重算向量
+          else -> Unit
+        }
+      }
+      for (uid in MemoryState.tombstones(
+        oldMicros.values.map { MemoryState.RowKey(uidOf(it), it.hash, it.st, it.chg) },
+        newMicroUids,
+      )) {
+        dao.markMicroDeleted(uid)
+      }
+
+      val oldNodes = dao.allNodeWithTombstones(friendId).associateBy { uidOf(it) }
+      val newNodesUids = nodes.map { uidOf(it) }.toSet()
+      for (row in nodes) {
+        val uid = uidOf(row)
+        val hash = MemoryIds.fingerprint(row.text)
+        val old = oldNodes[uid]
+        val plan = MemoryState.planFor(
+          old?.let { MemoryState.RowKey(uid, it.hash, it.st, it.chg) }, hash
+        )
+        when {
+          old == null -> dao.insertNode(
+            row.copy(
+              id = 0, uid = uid, hash = hash,
+              st = plan.state, src = MemoryState.SRC_NODE, chg = plan.change,
+            )
+          )
+          plan.state == MemoryState.MOD || old.st == MemoryState.DEL -> dao.updateNodeByUid(
+            uid = uid,
+            text = row.text,
+            createdAt = row.createdAt,
+            hash = hash,
+            st = if (old.st == MemoryState.DEL) MemoryState.NEW else plan.state,
+            chg = if (old.st == MemoryState.DEL) MemoryState.CHG_NONE else plan.change,
+            src = MemoryState.SRC_NODE,
+          )
+          else -> Unit
+        }
+      }
+      for (uid in MemoryState.tombstones(
+        oldNodes.values.map { MemoryState.RowKey(uidOf(it), it.hash, it.st, it.chg) },
+        newNodesUids,
+      )) {
+        dao.markNodeDeleted(uid)
+      }
+      // P2:新结果里已经没有的区间立了墓碑,它们对应的权重行也就失效了 —— 同一事务里清掉
+      dao.pruneWeights(friendId)
     }
+    // 事务提了才排回填:回填会重算 MOD / NEW 的向量,并在收尾时物理删墓碑
+    runCatching { SearchIndexer.scheduleOnce(context) }
   }
+
+  /** 摘要行的 uid:旧行(迁移前 / 老备份)可能没存 uid,按同一套规则现拼。 */
+  private fun uidOf(row: MicroSummaryEntity): String =
+    row.uid.ifBlank { MemoryIds.microUid(row.friendId, row.fromRound, row.toRound) }
+
+  private fun uidOf(row: NodeSummaryEntity): String =
+    row.uid.ifBlank { MemoryIds.nodeUid(row.friendId, row.fromRound, row.toRound) }
+
+  /** 写回库之前把一行微总结归一化:去 id、补 uid / 指纹、状态置 NEW + TXT。 */
+  private fun normalizeMicro(row: MicroSummaryEntity, friendId: String): MicroSummaryEntity = row.copy(
+    id = 0,
+    friendId = friendId,
+    uid = MemoryIds.microUid(friendId, row.fromRound, row.toRound),
+    st = MemoryState.NEW,
+    src = MemoryState.SRC_MICRO,
+    chg = MemoryState.CHG_TEXT,
+    hash = MemoryIds.fingerprint(row.text),
+  )
+
+  /** 同 [normalizeMicro],大总结版。 */
+  private fun normalizeNode(row: NodeSummaryEntity, friendId: String): NodeSummaryEntity = row.copy(
+    id = 0,
+    friendId = friendId,
+    uid = MemoryIds.nodeUid(friendId, row.fromRound, row.toRound),
+    st = MemoryState.NEW,
+    src = MemoryState.SRC_NODE,
+    chg = MemoryState.CHG_TEXT,
+    hash = MemoryIds.fingerprint(row.text),
+  )
 
   /** 文件名里只留安全字符(friendId 可能是 uid 之类,不能直接当文件名)。 */
   private fun safeName(friendId: String): String =

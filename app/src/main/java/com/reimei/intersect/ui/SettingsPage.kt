@@ -34,6 +34,7 @@ import com.reimei.intersect.data.OutputPathSetting
 import com.reimei.intersect.data.ThemeMode
 import com.reimei.intersect.data.ThemeSetting
 import com.reimei.intersect.data.ThinkingSetting
+import com.reimei.intersect.data.UiScaleSetting
 import com.reimei.intersect.i18n.t
 import com.reimei.intersect.ui.theme.AppTheme
 import java.io.File
@@ -70,6 +71,7 @@ fun SettingsPage(
   var showDeveloper by remember { mutableStateOf(false) }
   var showPrivacy by remember { mutableStateOf(false) }
   var showFilePath by remember { mutableStateOf(false) }
+  var showUiScale by remember { mutableStateOf(false) }
 
   // 版本号读一次即可:装上新包才会变,而装新包会重建整个进程
   val versionName = remember {
@@ -119,6 +121,14 @@ fun SettingsPage(
             title = "文件默认路径",
             value = filePathLabel(),
             onClick = { showFilePath = true }
+          )
+          SettingsDivider()
+          // 调整界面:右侧只显示当前百分比,点进去是带示例聊天窗口 + 滑块的二级页 ——
+          // 缩放这种事要「先看一眼再决定」,就地弹一层选项看不出效果。
+          SettingsRow(
+            title = "调整界面",
+            value = "${UiScaleSetting.percent}%",
+            onClick = { showUiScale = true }
           )
           // 这两个是本来的功能(后台服务与任务卡片),新结构里没列,先留在这张卡末尾不丢入口
           SettingsDivider()
@@ -207,6 +217,13 @@ fun SettingsPage(
     SlideOverlay(payload = Unit.takeIf { showFilePath }) {
       FilePathPage(onBack = { showFilePath = false })
     }
+    SlideOverlay(payload = Unit.takeIf { showUiScale }) {
+      // 离开缩放页时把「待生效」比例抬升为全局生效(页面内 onDispose 也会调一次,幂等)
+      UiScalePage(onBack = {
+        UiScaleSetting.commitPending(context)
+        showUiScale = false
+      })
+    }
   }
 }
 
@@ -219,7 +236,7 @@ fun SettingsPage(
 @Composable
 private fun filePathLabel(): String {
   val path = OutputPathSetting.path
-  if (path.isEmpty()) return t("Download(默认)")
+  if (path.isEmpty()) return t("intersect(默认)")
   return File(path).name.ifEmpty { path }
 }
 

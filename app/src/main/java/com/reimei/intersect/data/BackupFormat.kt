@@ -131,6 +131,16 @@ class BackupPayload(
   val apiKeys: List<ApiKey>? = null,
   val avatars: Map<String, ByteArray> = emptyMap(),
   val me: MeSnapshot? = null,
+  val usage: JSONObject? = null,
+  /**
+   * P1 —— memory.db 的三张表(micro_summary / node_summary / rolling_meta)的逻辑快照。
+   *
+   * 只随整包备份走:微总结 / 大总结 / 好感等滚动状态只存在于这个库,
+   * 不随包就只能靠重建找回。`null` 表示老备份没有这一段。
+   */
+  val memoryDb: JSONObject? = null,
+  /** P0 —— JSON 账单(计费信息 + 调价记录 + 用量快照),只随整包走。 */
+  val billing: JSONObject? = null,
 ) {
   fun counts(): BackupCounts = BackupCounts(
     characters = characters?.size ?: 0,
@@ -224,6 +234,9 @@ object BackupFormat {
       list.forEach { key -> array.put(ApiKeyStore.keyToJson(key)) }
       put("apiKeys", array)
     }
+    payload.usage?.let { put("usage", it) }
+    payload.memoryDb?.let { put("memoryDb", it) }
+    payload.billing?.let { put("billing", it) }
     // 「我」的名片:头像同样换成图片本身,恢复时再落到本机的 me_avatar.jpg
     payload.me?.let { me ->
       put("me", JSONObject().apply {
@@ -293,7 +306,20 @@ object BackupFormat {
         if (characters == null || chats == null || apiKeys == null) throw mismatch()
     }
 
-    return BackupPayload(characters, chats, memories, apiKeys, avatars, me)
+    if (section == BackupSection.Full && obj.has("usage") && obj.optJSONObject("usage") == null) throw mismatch()
+    if (section == BackupSection.Full && obj.has("memoryDb") && obj.optJSONObject("memoryDb") == null) throw mismatch()
+    if (section == BackupSection.Full && obj.has("billing") && obj.optJSONObject("billing") == null) throw mismatch()
+    return BackupPayload(
+      characters = characters,
+      chats = chats,
+      memories = memories,
+      apiKeys = apiKeys,
+      avatars = avatars,
+      me = me,
+      usage = if (section == BackupSection.Full) obj.optJSONObject("usage") else null,
+      memoryDb = if (section == BackupSection.Full) obj.optJSONObject("memoryDb") else null,
+      billing = if (section == BackupSection.Full) obj.optJSONObject("billing") else null,
+    )
   }
 
   private fun mismatch() = BackupFormatException("备份内容与文件头不一致")

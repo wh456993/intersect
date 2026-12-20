@@ -55,6 +55,7 @@ import com.reimei.intersect.data.time.DirectorParser
 import com.reimei.intersect.data.time.InjectionPlan
 import com.reimei.intersect.data.time.OutputGuard
 import com.reimei.intersect.data.time.PrefsClockPersistence
+import com.reimei.intersect.data.time.ProgramClock
 import com.reimei.intersect.data.time.RoundType
 import com.reimei.intersect.data.time.SceneDraft
 import com.reimei.intersect.data.time.SceneCalendar
@@ -65,6 +66,8 @@ import com.reimei.intersect.data.time.TimeRounds
 import com.reimei.intersect.data.truncateAt
 import com.reimei.intersect.data.UidStore
 import com.reimei.intersect.data.UsageLog
+import com.reimei.intersect.data.UsageCharacters
+import com.reimei.intersect.data.UsagePlan
 import com.reimei.intersect.data.User
 import com.reimei.intersect.data.Worldview
 import com.reimei.intersect.data.world.ContextInjector
@@ -215,6 +218,72 @@ class MainViewModel : ViewModel() {
 
   /** [world] 属于哪个角色;切会话时重新装载。 */
   private var worldFriendId: String? = null
+
+  /** P0 —— 用户正在输入草稿(输入期间暂停计时)。 */
+  private var typingPaused = false
+
+  /** P0 —— 页面在后台(Activity.onStop):冻结虚拟时钟与程序推进。 */
+  private var clockBackground = false
+
+  /**
+   * P0 —— 用户输入期间暂停计时:草稿非空即暂停,清空 / 发出后恢复。
+   *
+   * 暂停的落点是统一入口的虚拟时钟冻结([UnifiedTimeAuthority.pauseVirtual]),
+   * 程序推进([tickProgramClock])在输入中 / 后台时也只刷新基准、不推进 ——
+   * 于是「用户正在打字」这段时间两套时钟都不走。
+   */
+  fun setTyping(context: Context, chat: Chat?, typing: Boolean) {
+    if (typingPaused == typing) return
+    typingPaused = typing
+    val target = chat ?: return
+    if (!hasWorld(target.friend)) return
+    // 后台期间不在这里恢复/暂停:等回前台时由 onClockForeground 统一恢复
+    if (clockBackground) return
+    val appContext = context.applicationContext
+    val friendId = target.friend.id
+    val unified = unifiedTime(appContext, friendId)
+    if (typing) {
+      unified.pauseVirtual()
+    } else {
+      unified.resumeVirtual()
+      tickProgramClock(appContext, target)
+    }
+    if (worldFriendId == friendId) world = world?.withTime(clockAuthority.snapshot())
+  }
+
+  /**
+   * P0 —— 按现实时间速率推进剧情时钟(角色代入)。
+   *
+   * 现实里走过的整分钟交给统一入口([UnifiedTimeAuthority.advanceProgramMinutes]):它按倍率推进账本,
+   * 并把虚拟时钟按同一增量镜像 —— 两套时钟不会分叉。
+   * 暂停中(后台 / 输入中 / `/time pause`)、正在等回复(不能把请求期间的账本基线改掉)
+   * 时不推进,只把基准推到现在(暂停期间的现实时间不计入剧情)。本体代入没有剧情时钟,直接返回 false。
+   */
+  fun tickProgramClock(context: Context, chat: Chat?): Boolean {
+    val target = chat ?: return false
+    if (!hasWorld(target.friend)) return false
+    if (replyingCount > 0) return false
+    val appContext = context.applicationContext
+    val friendId = target.friend.id
+    val now = System.currentTimeMillis()
+    val last = ProgramClock.lastSync(appContext, friendId)
+    if (last == null) {
+      ProgramClock.markSync(appContext, friendId, now)
+      return false
+    }
+    val paused = clockBackground || typingPaused || clockPersistence(appContext).load(friendId).state.paused
+    if (paused) {
+      ProgramClock.markSync(appContext, friendId, now)
+      return false
+    }
+    val elapsed = ProgramClock.elapsed(last, now)
+    if (elapsed.minutes <= 0) return false
+    val result = unifiedTime(appContext, friendId)
+      .advanceProgramMinutes(elapsed.minutes, atRound = summaryRounds(target).size)
+    ProgramClock.markSync(appContext, friendId, elapsed.nextBase)
+    if (result.applied && worldFriendId == friendId) refreshWorld(appContext, target)
+    return result.applied
+  }
 
   private var itemManager = ItemManager()
   private var spaceManager = SpaceManager()
@@ -406,6 +475,8 @@ class MainViewModel : ViewModel() {
     openModule = null
     backProgress = 0f
     replyError = null
+    // P1 —— 恢复备份会改写 memory.db 与价格配置:让记忆库页 / 好感行 / 价格页重新读取
+    memoryVersion++
   }
 
   /** 会话是内存里的可变列表,任何改动都得显式写盘才算永久。 */
@@ -1096,6 +1167,8 @@ class MainViewModel : ViewModel() {
     // 时钟账本同理:删了角色就把它的时段状态与事务日志一起清掉
     // 时钟账本同样按角色存:删角色时一起清,走同一个落盘口
     clockPersistence(appContext).remove(user.id)
+    // P0 —— 程序时钟的现实时间基准也跟着角色走
+    ProgramClock.remove(appContext, user.id)
     // 物品目录也不会自己消失:不删的话这些条目会在备份里变成看不了也删不掉的孤儿
     ItemStore.remove(appContext, user.id)
     // 空间拓扑同样按角色存,一起清掉
@@ -1164,6 +1237,8 @@ class MainViewModel : ViewModel() {
 
   /** [send] 的主体:落地用户消息 → 构造请求 → 落地回复。导演指令与阻塞总结不走这里。 */
   private fun deliver(appContext: Context, chat: Chat, content: String) {
+    // P0 —— 按现实时间速率计时:发请求前先把现实里走过的时间补进剧情时钟(暂停 / 在等回复时不推)
+    tickProgramClock(appContext, chat)
     // Self-insert 会话:时间管理器给每轮对话注入本地时间(精确到分钟)
     val injectTime = chat.friend.roleplayMode == RoleplayMode.SELF_INSERT
     val asked = Msg(User.Me, content, time = if (injectTime) TimeManager.nowDateTime() else null)
@@ -1206,6 +1281,26 @@ class MainViewModel : ViewModel() {
         // 套时钟:本体代入用真实时间 / 角色代入用剧情时钟或手填值
         var metaInfo = SceneTime.applyTo(baseMeta, chat.friend.roleplayMode)
         val snapshot = runCatching { repository.loadSnapshot(chat.friend.id) }.getOrNull()
+        // P1 动态记忆:用本轮输入去向量库捞相关的旧总结,单独成一条消息(见 ChatService)。
+        // 全程兜底 —— 检索失败只是「这一轮没有动态记忆」,绝不影响发消息;
+        // 与固定状态快照重复的正文不再重复注入(剔除)。
+        val dynamicMemories: List<String> = if (content.isBlank()) emptyList() else runCatching {
+          kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.reimei.intersect.search.EmbeddingEngine.init(appContext)
+            com.reimei.intersect.search.DynamicMemoryRecall.recall(
+              context = appContext,
+              query = content,
+              friendId = chat.friend.id,
+              currentRound = atRound,
+              excludeTexts = buildSet {
+                snapshot?.nodeSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+                snapshot?.microSummaries?.forEach { text ->
+                  text.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                }
+              },
+            ).texts
+          }
+        }.getOrElse { emptyList() }
         // 用这个会话关联的 API KEY:模型、地址、KEY 都跟着它走;角色设定取自会话的对方
         // 世界状态(模块 2.3):节流后的身体/地点/物品/天气,已保证不含阿拉伯数字
         val pipeline = turnPipeline ?: com.reimei.intersect.data.world.TurnPipeline.create(appContext).also { turnPipeline = it }
@@ -1218,6 +1313,14 @@ class MainViewModel : ViewModel() {
           catch (e: Exception) { BugLog.log("前置模型", e); null }
         val clockBaseline = if (withWorld) clockPersistence(appContext).load(friendId)
           else com.reimei.intersect.data.time.ClockLedger()
+        // P0 —— 角色代入的时间读剧情时钟(精确到分钟 + 带符号纪年),不再回落到手填值
+        if (withWorld) {
+          metaInfo = SceneTime.applyTo(
+            metaInfo,
+            chat.friend.roleplayMode,
+            fiction = SceneTime.LedgerFictionClock(clockBaseline.state),
+          )
+        }
         val worldBaseline = if (withWorld) WorldStore.load(appContext, friendId, System.currentTimeMillis()) else currentWorld
         var turnState = (turnBaseline ?: com.reimei.intersect.data.world.TurnState()).let { it.copy(location = currentWorld.location, hp = currentWorld.hp, tags = baseMeta.buffs.toSet(), affinity = it.affinity + (friendId to baseMeta.favorability)) }
         var pendingTurn: com.reimei.intersect.data.world.TurnState? = null
@@ -1230,9 +1333,17 @@ class MainViewModel : ViewModel() {
             check(preApiKey != null) { "未配置前置模型 API KEY" }
             val known = SpaceStore.load(appContext, friendId).map { it.name }
             val prompt = PreModelEngine.turnPrompt(metaInfo.block(), turnState, known, content, ChatService.characterCard(chat.friend))
-            val raw = ChatService.askTurn(preApiKey!!, friendId, prompt)
+            val raw = ChatService.askTurn(preApiKey!!, friendId, prompt) { result, cancelled, elapsed ->
+              runCatching {
+                val call = UsagePlan.preModel(preApiKey, friendId, UsageCharacters.uidOf(appContext, friendId), com.reimei.intersect.data.DevApiClient.usageOf(result), elapsed)
+                if (result is com.reimei.intersect.data.DevApiResult.Ok) UsageLog.record(appContext, call)
+                else if (call.usage != null) UsageLog.record(appContext, call.copy(status = com.reimei.intersect.data.UsageStatus.ERROR))
+                else com.reimei.intersect.data.UsageUnmetered.record(appContext, call.copy(status = com.reimei.intersect.data.UsageStatus.ERROR),
+                  if (cancelled) com.reimei.intersect.data.pricing.MeteringStatus.CANCELLED else com.reimei.intersect.data.pricing.MeteringStatus.REQUEST_FAILED)
+              }
+            }
             if (chat.msgs.none { it === asked } || chats.none { it === chat }) return@launch
-            val parsed = com.reimei.intersect.data.world.TurnPipeline.parse(raw.ifBlank { "{}" })
+            val parsed = com.reimei.intersect.data.world.TurnPipeline.parse(raw.text.ifBlank { "{}" })
             if (parsed is com.reimei.intersect.data.world.TurnParseResult.Invalid) error("前置模型解析失败: ${parsed.reason}")
             val currentClock = clockPersistence(appContext).load(friendId).state
             check(clockPersistence(appContext).load(friendId) == clockBaseline && worldFriendId == friendId && world == currentWorld && WorldStore.load(appContext, friendId, System.currentTimeMillis()) == worldBaseline) { "前置分析期间状态已变化" }
@@ -1283,9 +1394,17 @@ class MainViewModel : ViewModel() {
             turnState = runCatching { pipeline.load(friendId) }.getOrDefault(turnState)
           }
         }
-        metaInfo = SceneTime.applyTo(metaInfo, chat.friend.roleplayMode)
-        if (pendingTurn != null && chat.friend.roleplayMode == RoleplayMode.AVATAR_BASED) {
-          metaInfo = metaInfo.copy(time = com.reimei.intersect.data.time.TimeFallback.resolve(previewClockLedger.state).text)
+        if (withWorld) {
+          // P0 —— 预演过的时钟(前置模型推进)才算最终时间;没预演时用盘上最新账本
+          val clockNow = if (pendingTurn != null) previewClockLedger.state
+            else clockPersistence(appContext).load(friendId).state
+          metaInfo = SceneTime.applyTo(
+            metaInfo,
+            chat.friend.roleplayMode,
+            fiction = SceneTime.LedgerFictionClock(clockNow),
+          )
+        } else {
+          metaInfo = SceneTime.applyTo(metaInfo, chat.friend.roleplayMode)
         }
         val previewWorld = pendingTurn?.let {
           val weather = com.reimei.intersect.data.world.WeatherRotation.at(
@@ -1307,7 +1426,15 @@ class MainViewModel : ViewModel() {
         val summaryRound = finalTimePlan.roundType == RoundType.SUMMARY
         val directorEventRound = finalTimePlan.roundType == RoundType.DIRECTOR_EVENT && finalTimePlan.hasTimeFact()
         var partialText = ""
-        when (val result = ChatService.reply(apiKey, chat.friend, history, items, snapshot, finalTimePlan, metaInfo, worldText, thinking, stream) { text, thought ->
+        when (val result = ChatService.reply(apiKey, chat.friend, history, items, snapshot, finalTimePlan, metaInfo, worldText, thinking, stream, onNetworkCall = { response, cancelled, usage, elapsed ->
+          runCatching {
+            val success = response is com.reimei.intersect.data.DevApiResult.Ok && !cancelled
+            val base = UsagePlan.chat(apiKey, chat.friend.id, chat.friend.uid, usage, elapsed, stream)
+            val call = if (success) base else base.copy(status = com.reimei.intersect.data.UsageStatus.ERROR)
+            if (success || usage != null) UsageLog.record(appContext, call)
+            else com.reimei.intersect.data.UsageUnmetered.record(appContext, call, if (cancelled) com.reimei.intersect.data.pricing.MeteringStatus.CANCELLED else com.reimei.intersect.data.pricing.MeteringStatus.REQUEST_FAILED, if (cancelled) "请求已取消" else "请求失败")
+          }
+        }, dynamic = dynamicMemories) { text, thought ->
           withContext(Dispatchers.Main) {
             if (chat.msgs.any { it === asked } && chats.any { it === chat }) {
               partialText += text
@@ -1320,20 +1447,6 @@ class MainViewModel : ViewModel() {
         }) {
 
           is ChatReply.Ok -> {
-            // 消耗流水:密钥组 = 这条 API KEY,聊天窗口 = 这个会话的对方。
-            // 失败的请求不计费,所以只有成功分支落库;没有 usage 时 record 内部会跳过。
-            // 写库放到 IO 线程:这里是主线程,不该为一条插入顿一下界面。
-            // 放在下面的锚点判断**之前**:请求已经发出去了就已经计费,
-            // 即使结果因为消息被删而被丢弃,这笔钱也要在统计里看得到。
-            withContext(Dispatchers.IO) {
-              UsageLog.record(
-                context = appContext,
-                keyGroupId = apiKey?.id.orEmpty(),
-                model = apiKey?.model.orEmpty(),
-                chatWindowId = chat.friend.id,
-                usage = result.usage
-              )
-            }
             // 这一轮提问还在对话里,回复才算数:等待期间用户可能已经删掉或回滚掉了它
             // (回滚的承诺是「回到那条之前」,把回复接到截断后的尾巴上就违背了这个承诺)
             if (chat.msgs.none { it === asked } || chats.none { it === chat }) return@launch
@@ -1375,7 +1488,7 @@ class MainViewModel : ViewModel() {
                     error("状态提交失败,时钟可能已推进")
                   } else {
                     val favor = pending.affinity[friendId] ?: baseMeta.favorability
-                    repository.applyTurnMeta(friendId, favor, pending.tags)
+                    repository.applyTurnMeta(friendId, favor, pending.tags, seed = latestMeta)
                     preModelRound[friendId] = atRound
                     // 元信息写库可能挂起;回来后不能碰已切换的共享世界。
                     if (currentChat === chat && worldFriendId == friendId && world == currentWorld) {
@@ -1860,7 +1973,11 @@ class MainViewModel : ViewModel() {
   fun onClockBackground(context: Context, chat: Chat?) {
     // 本体代入没有虚拟时钟可冻结:不进 prefs、不落盘
     if (chat != null && !hasWorld(chat.friend)) return
-    unifiedTime(context.applicationContext, chat?.friend?.id).pauseVirtual()
+    clockBackground = true
+    val appContext = context.applicationContext
+    unifiedTime(appContext, chat?.friend?.id).pauseVirtual()
+    // P0 —— 后台期间的现实时间不计入剧情时钟:把基准推到现在
+    chat?.let { ProgramClock.markSync(appContext, it.friend.id, System.currentTimeMillis()) }
     val target = chat ?: return
     val state = world ?: return
     world = state.withTime(clockAuthority.snapshot())
@@ -1869,11 +1986,16 @@ class MainViewModel : ViewModel() {
 
   /**
    * 模块 1.2 —— 回前台:恢复时钟并**剔除后台流逝的时间差**,然后按节流门控刷一次状态。
+   * P0 —— 输入中的暂停不在这里解除:草稿还非空就继续保持暂停,清空时由 [setTyping] 恢复。
    */
   fun onClockForeground(context: Context, chat: Chat?) {
     // 本体代入:不恢复、不刷新、不评估回退(那一整套都是剧情时钟的)
     if (chat != null && !hasWorld(chat.friend)) return
-    unifiedTime(context.applicationContext, chat?.friend?.id).resumeVirtual()
+    clockBackground = false
+    val appContext = context.applicationContext
+    if (!typingPaused) unifiedTime(appContext, chat?.friend?.id).resumeVirtual()
+    // P0 —— 后台流逝的时间不计入:回前台先把基准推到现在
+    chat?.let { ProgramClock.markSync(appContext, it.friend.id, System.currentTimeMillis()) }
     val target = chat ?: return
     if (world == null && worldFriendId == null) return
     if (worldFriendId != null && worldFriendId != target.friend.id) return

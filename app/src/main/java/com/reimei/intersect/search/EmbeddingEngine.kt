@@ -99,26 +99,7 @@ object EmbeddingEngine {
 
       // 2) 推理(阻塞 + native 内存密集,IO;Mutex 串行防并发 OOM)
       val hidden: Array<FloatArray> = withContext(Dispatchers.IO) {
-        inferMutex.withLock {
-          // 形状 [1, seq]:包一层单样本维度
-          OnnxTensor.createTensor(e, arrayOf(input.inputIds)).use { idsTensor ->
-            OnnxTensor.createTensor(e, arrayOf(input.attentionMask)).use { maskTensor ->
-              OnnxTensor.createTensor(e, arrayOf(input.tokenTypeIds)).use { typesTensor ->
-                val feeds = mapOf(
-                  "input_ids" to idsTensor,
-                  "attention_mask" to maskTensor,
-                  "token_type_ids" to typesTensor,
-                )
-                s.run(feeds).use { result ->
-                  // last_hidden_state: float32 [1, seq, DIM] → 取掉 batch 维
-                  @Suppress("UNCHECKED_CAST")
-                  val batch = result[0].value as Array<Array<FloatArray>>
-                  batch[0]
-                }
-              }
-            }
-          }
-        }
+        inferMutex.withLock { forward(e, s, input) }
       }
 
       // 3) Mean Pooling + L2 归一化(CPU 密集,Default)
@@ -130,6 +111,79 @@ object EmbeddingEngine {
       Log.w(TAG, "embed failed, degrade to literal-only search: ${t.javaClass.simpleName}")
       null
     }
+  }
+
+  /** 一次前向推理(阻塞;调用方必须已持有 [inferMutex])。 */
+  private fun forward(
+    e: OrtEnvironment,
+    s: OrtSession,
+    input: WordPieceTokenizer.EncodedInput,
+  ): Array<FloatArray> {
+    // 形状 [1, seq]:包一层单样本维度
+    OnnxTensor.createTensor(e, arrayOf(input.inputIds)).use { idsTensor ->
+      OnnxTensor.createTensor(e, arrayOf(input.attentionMask)).use { maskTensor ->
+        OnnxTensor.createTensor(e, arrayOf(input.tokenTypeIds)).use { typesTensor ->
+          val feeds = mapOf(
+            "input_ids" to idsTensor,
+            "attention_mask" to maskTensor,
+            "token_type_ids" to typesTensor,
+          )
+          s.run(feeds).use { result ->
+            // last_hidden_state: float32 [1, seq, DIM] → 取掉 batch 维
+            @Suppress("UNCHECKED_CAST")
+            val batch = result[0].value as Array<Array<FloatArray>>
+            return batch[0]
+          }
+        }
+      }
+    }
+  }
+
+  /** P3 基准里一次候选提供者的结果:建会话耗时 + 每次推理耗时(毫秒)。 */
+  class ProviderProbe(val initMs: Long, val timesMs: LongArray)
+
+  /**
+   * P3 基准专用:**候选执行提供者(NNAPI)**上的一次性会话,量 [runs] 次推理的耗时(毫秒)。
+   *
+   * 三条纪律(与正式推理同一条):
+   * 1. 只是**量一量**:不换 [session]、不改 [isAvailable]、不影响正式推理走的 CPU 基线;
+   * 2. 与正式推理共用 [inferMutex](不并发),线程数同样限 2;
+   * 3. 任何失败(NNAPI 不可用 / 建会话失败 / 推理异常)都返回 null,不抛出。
+   */
+  suspend fun probeNnapi(context: Context, text: String, runs: Int): ProviderProbe? {
+    if (runs <= 0) return null
+    return runCatching {
+      withContext(Dispatchers.IO) {
+        val tok = WordPieceTokenizer.loadFromAssets(context)
+        val modelBytes = context.assets.open(MODEL_ASSET).use { it.readBytes() }
+        val environment = OrtEnvironment.getEnvironment()
+        val options = OrtSession.SessionOptions().apply {
+          setIntraOpNumThreads(2)
+          // 候选:让 NNAPI 接走能接走的算子(Android 16 上 NNAPI 已弃用,只做候选不做默认)
+          addNnapi()
+        }
+        val initStart = System.nanoTime()
+        val candidate = try {
+          environment.createSession(modelBytes, options)
+        } finally {
+          options.close()
+        }
+        val initMs = (System.nanoTime() - initStart) / 1_000_000L
+        candidate.use { s ->
+          val input = tok.encode(text)
+          // 预热一次(首次推理含 EP 图准备,不计入统计)
+          runCatching { inferMutex.withLock { forward(environment, s, input) } }
+          val times = LongArray(runs)
+          for (i in 0 until runs) {
+            val start = System.nanoTime()
+            val hidden = inferMutex.withLock { forward(environment, s, input) }
+            if (hidden.isEmpty()) return@use null
+            times[i] = (System.nanoTime() - start) / 1_000_000L
+          }
+          ProviderProbe(initMs, times)
+        }
+      }
+    }.getOrNull()
   }
 
   /**

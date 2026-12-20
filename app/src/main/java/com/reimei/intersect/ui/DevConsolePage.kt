@@ -57,15 +57,21 @@ import com.reimei.intersect.data.ApiKey
 import com.reimei.intersect.data.ApiKeyStore
 import com.reimei.intersect.data.ApiModels
 import com.reimei.intersect.data.ApiProvider
+import com.reimei.intersect.data.ApiUsage
 import com.reimei.intersect.data.BugReport
 import com.reimei.intersect.data.DevApiClient
 import com.reimei.intersect.data.DevApiResult
 import com.reimei.intersect.data.DevCharacter
+import com.reimei.intersect.data.DevConsoleCore
+import com.reimei.intersect.data.DevConsoleEndpoint
 import com.reimei.intersect.data.DevConsoleStore
+import com.reimei.intersect.data.DevCredential
 import com.reimei.intersect.data.DevExchange
 import com.reimei.intersect.data.DevLogFiles
+import com.reimei.intersect.data.ExportAccess
 import com.reimei.intersect.data.DevMsg
 import com.reimei.intersect.data.DevParamSpec
+import com.reimei.intersect.data.DevRedact
 import com.reimei.intersect.data.DevRequestConfig
 import com.reimei.intersect.data.ImmediateMemoryState
 import com.reimei.intersect.data.Item
@@ -79,14 +85,22 @@ import com.reimei.intersect.data.Msg
 import com.reimei.intersect.data.RoleplayMode
 import com.reimei.intersect.data.TimeManager
 import com.reimei.intersect.data.UsageLog
+import com.reimei.intersect.data.UsagePlan
+import com.reimei.intersect.data.UsageSchema
+import com.reimei.intersect.data.UsageStatus
+import com.reimei.intersect.data.UsageUnmetered
 import com.reimei.intersect.data.User
 import com.reimei.intersect.data.inspect.Inspector
+import com.reimei.intersect.data.pricing.MeteringStatus
 import com.reimei.intersect.data.world.Space
 import com.reimei.intersect.data.world.SpaceStore
 import com.reimei.intersect.data.world.WorldStore
 import com.reimei.intersect.percentOffsetX
 import com.reimei.intersect.ui.theme.AppTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,16 +109,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 日志窗口最多留多少行,超出丢最旧的,避免无限涨。 */
+/** 输出区最多留多少行事件,超出丢最旧的,避免无限涨。 */
 private const val MAX_LOG_LINES = 300
 
-/**
- * 开发者控制台发的请求在消耗统计里归到哪一组。
- *
- * 控制台没有「会话」的概念(有的是一次次手改请求体的实验),所以密钥组与聊天窗口
- * 都用这同一个可读标识,用户在「Token 统计」里一眼能看出这部分开销来自调试。
- */
-private const val DEV_CONSOLE_GROUP = "开发者控制台"
+/** 输入历史最多留多少条(命令与消息)。 */
+private const val MAX_HISTORY = 60
+
+/** 「报文」页最多留多少轮。每轮都带着完整请求体与响应体(各可达 1 MiB),不设上限迟早吃光内存。 */
+private const val MAX_EXCHANGES = 30
+
+/** 超过这个长度的报文不再重新缩进(整段 JSON 排版的副本比它本身还大)。 */
+private const val PRETTY_LIMIT = 64 * 1024
 
 /**
  * 控制台自己的物品目录挂在哪。
@@ -116,29 +131,33 @@ private const val DEV_CONSOLE_GROUP = "开发者控制台"
 private const val DEV_CONSOLE_ID = "dev-console"
 
 /**
- * 开发者控制台:一个和主界面一样的聊天窗口,右上角挂两个入口(日志 / 报文)。
+ * 开发者控制台:一个深色终端风格的调试面板。
  *
- * - 「日志」:等宽字体的终端样式窗口,请求/响应/错误都写在这里,可复制、存文件;
- * - 「报文」:逐轮列出完整的请求体与完整响应,整段代码框展示,不可编辑。
+ * 布局从上到下:顶栏(返回 / 标题 / 对话↔终端 / 报文) → 请求配置条(模型 / 深度思考 / 联网搜索)
+ * → **状态行**(执行状态 · 耗时 · HTTP 状态码) → **连续输出区**([DevConsoleTerminal],等宽字体,
+ * 自动跟随最新一行,可暂停跟随 / 复制 / 保存 / 清空) → **输入区**([DevTerminalInput],
+ * 单独的输入行 + 工具面板)。输入区和输出区是分开的两块,不采用传统表单布局。
  *
- * 底部附件按钮里的菜单(点加号弹出):
- * - 「全部显示 / 收起全部」:每条气泡下方是否带它自己的编码(发送方 UID v 接收方 UID:秒级时间),
- *   和主聊天附件菜单里的那一项是同一套开关;
- * - 「请求体」:整段 JSON 就是一个代码框,直接改整段文本,底部有重置与保存;
- * - 「角色信息」:和主聊天的角色信息页同一套入口(角色身份 / 空间管理器 / 物品管理器 / 时间管理器...),
- *   只是这一份只属于控制台:角色设定不写进通讯录,空间拓扑与物品目录也不挂到任何好友名下;
- *   记忆库也是真的(即时记忆层的总结按同样的
- *   规则注入控制台的报文,只是记忆挂在控制台自己的保留 id 上,不碰任何好友);
- * - 「模式」:切换控制台角色自己的扮演模式(不挂通讯录里的角色卡,自己存一份)。
+ * 输入区的约定(像 shell 一样):
+ * - 以 `/` 开头的是本应用命令:`/help` `/clear` `/copy` `/save` `/pause` `/follow` `/history` `/raw` `/cancel`;
+ * - 要发送以 `/` 开头的正文,写成 `//` 开头;
+ * - 其余内容照旧走两步发送:先把这一轮的完整报文拼好推到「本次请求体」页,确认 / 细改后再发。
  *
- * 聊天记录会落盘([DevConsoleStore.loadMessages] / saveMessages):退出控制台再进来、
- * 甚至重启进程,记录都还在,不会每次清零。
+ * 顶栏右侧:「对话 / 终端」在气泡列表与终端输出之间切换(气泡仍可长按复制 / 删除 / 回滚 / 多选);
+ * 「报文」逐轮列出完整请求体与响应(展示前已过 [DevRedact])。
  *
- * 发送是**两步**的(常开):第一次点发送不真的发出去,而是把这一轮的完整报文拼好
- * (body 自带的 system + 角色设定 + 已有对话 + 本轮输入),推进「本次请求体」页让用户
- * 逐字细改;在那个页面里点「发送」才真正 POST 出去,取消则整轮作废、原文放回输入框。
+ * 安全边界:
+ * - 输出区只收 [DevEvent] 事件与数字 —— 请求体、响应、端点、模型名、异常原文都进不了日志,
+ *   所以复制 / 保存出去的日志天然不含敏感内容;
+ * - 展示给用户的错误文案与报文先过 [DevRedact](已知 KEY 原文 + `Authorization` / `Bearer` / `sk-` 这类形状);
+ * - [DevSecretMask] 只负责输入框里的星号遮蔽(visual transformation),不当脱敏规则用。
  *
- * 真正发请求走 [DevApiClient],KEY 从「API KEY 管理」里按接口地址取。
+ * 凭据按**端点绑定**([DevConsoleEndpoint.bind]):端点归一化后与保存的 KEY 逐字相等才命中;
+ * 命中多条或一条都不命中一律拒绝发送 —— 不按域名、不按模型、也不退回「第一条 KEY」。
+ * 发送与用量归属用的是同一条已绑定的 KEY 与同一个归一化端点。
+ *
+ * 发送侧是**单飞**的:`sending` 在发起前置位,发送中再点「执行」或再次调用 dispatch 都不会发出第二笔;
+ * 一笔请求只产生一次终态回调,所以消耗统计也只会记一条。
  */
 @Composable
 fun DevConsole(
@@ -167,16 +186,35 @@ fun DevConsole(
    * 和主聊天附件菜单里的「全部显示」是同一套开关:默认显示,不想看就点「收起全部」。
    */
   var showCodes by remember { mutableStateOf(true) }
-  val logs = remember { mutableStateListOf<String>() }
+
+  // —— 输出区(终端):只收 [DevEvent] 事件与数字 ——
+  val logs = remember { mutableStateListOf<DevLogLine>() }
+  var nextLogId by remember { mutableStateOf(0L) }
+  /** 是否自动跟随最新一行;手动往上滑(或输 /pause)会关掉。 */
+  var following by remember { mutableStateOf(true) }
+  /** 输出区上方的一次性提示(已复制 N 行 / 保存到哪),不写进日志本身。 */
+  var logNotice by remember { mutableStateOf<String?>(null) }
+  /** 当前 / 上一次请求的状态、耗时与 HTTP 状态码(状态行显示)。 */
+  var requestState by remember { mutableStateOf(DevRequestState.IDLE) }
+  var elapsedMs by remember { mutableStateOf<Long?>(null) }
+  var httpStatus by remember { mutableStateOf<Int?>(null) }
+  var startedAt by remember { mutableStateOf(0L) }
+  var sending by remember { mutableStateOf(false) }
+  /** 正在跑的那一笔请求:取消命令 / 取消按钮要能中止它。 */
+  var activeJob by remember { mutableStateOf<Job?>(null) }
+  /** 输入历史(命令与消息原文,最新的在最后);历史面板点一条回填输入框。 */
+  val history = remember { mutableStateListOf<String>() }
+  var showHistory by remember { mutableStateOf(false) }
+  /** 对话(气泡)视图开关:默认显示终端输出区。 */
+  var showChat by remember { mutableStateOf(false) }
+
   val exchanges = remember { mutableStateListOf<DevExchange>() }
-  var showLog by remember { mutableStateOf(false) }
+  /** 下一轮报文的序号:由它编号,淘汰旧报文时序号不会跟着回退。 */
+  var nextExchange by remember { mutableStateOf(1) }
   var showExchanges by remember { mutableStateOf(false) }
   var showEditor by remember { mutableStateOf(false) }
   var showCharacter by remember { mutableStateOf(false) }
   var showMode by remember { mutableStateOf(false) }
-  var sending by remember { mutableStateOf(false) }
-  /** 日志页上的一次性提示(已复制 N 行 / 保存到哪),不写进日志本身。 */
-  var logNotice by remember { mutableStateOf<String?>(null) }
   /** 拼好待确认的报文;非 null 时「本次请求体」页在屏幕上。 */
   var pending by remember { mutableStateOf<PendingRequest?>(null) }
   /** 控制台的物品目录(自己的那份,不混进任何好友名下)。 */
@@ -198,7 +236,7 @@ fun DevConsole(
   var showInspectorTools by remember { mutableStateOf(false) }
   /** 输入框内容由控制台持有:取消本轮时要把原文放回输入框,不能随输入框内部状态一起丢。 */
   var draftText by remember { mutableStateOf("") }
-  /** 底部附件面板是否展开(和主聊天同一套交互:点加号从屏幕底边长出来)。 */
+  /** 工具面板是否展开(点「工具」从输入区上方长出来)。 */
   var attachOpen by remember { mutableStateOf(false) }
   /** 模型选择页:列出当前这家接口的所有模型,点了就换(同一个 API 的不同模型)。 */
   var showModelPicker by remember { mutableStateOf(false) }
@@ -213,9 +251,26 @@ fun DevConsole(
   /** 待确认回滚的那条消息(删掉它以及它之后的所有消息),null 表示没有弹确认框。 */
   var pendingRollback by remember { mutableStateOf<DevMsg?>(null) }
 
-  fun log(text: String) {
+  /** 已保存的 KEY 原文:只用于输入框星号遮蔽与日志 / 错误 / 报文脱敏,不外传。 */
+  val knownKeys = remember(config) {
+    ApiKeyStore.load(context).map { it.key }.filter { it.isNotBlank() }
+  }
+  val secretMask = remember(knownKeys) { DevSecretMask(knownKeys) }
+  val secretPattern = remember(knownKeys) { DevRedact.patternFor(knownKeys) }
+
+  /**
+   * 展示给用户 / 写进报文的文本统一走这一处脱敏。
+   *
+   * [extra] 是本次请求实际绑定的那把 KEY:它可能与页面缓存的快照不同步(KEY 页改完回来),
+   * 带上它就不靠快照碰运气。
+   */
+  fun redact(text: String, extra: String? = null): String =
+    DevRedact.mask(text, if (extra == null) secretPattern else DevRedact.patternFor(knownKeys + extra))
+
+  /** 往输出区写一条事件(只收事件与数字,绝不收自由文本)。 */
+  fun emit(event: DevEvent, vararg numbers: Long) {
     val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-    text.lines().forEach { line -> logs.add("$stamp  $line") }
+    logs.add(DevLogLine(nextLogId++, stamp, event, numbers.toList()))
     while (logs.size > MAX_LOG_LINES) logs.removeAt(0)
   }
 
@@ -253,7 +308,7 @@ fun DevConsole(
     // 记忆层的轮数与覆盖轮次跟着校正:否则「距下次总结」会一直停着不动,
     // 还会继续注入已经被删掉的那段对话的总结
     MemoryStore.reconcile(context.applicationContext, DEV_CONSOLE_ID, consoleRounds().size)
-    log("delete: ${before - messages.size} 条")
+    emit(DevEvent.DELETE, (before - messages.size).toLong())
   }
 
   /**
@@ -269,7 +324,7 @@ fun DevConsole(
     while (messages.size > index) messages.removeAt(messages.lastIndex)
     DevConsoleStore.saveMessages(context, messages.toList())
     MemoryStore.reconcile(context.applicationContext, DEV_CONSOLE_ID, consoleRounds().size)
-    log("rollback: 从第 ${index + 1} 条起回滚,删除 $removed 条")
+    emit(DevEvent.ROLLBACK, removed.toLong())
   }
 
   /** 多选:全选 / 取消全选。 */
@@ -286,26 +341,32 @@ fun DevConsole(
     items.addAll(ItemStore.load(context.applicationContext, DEV_CONSOLE_ID))
     spaces.addAll(SpaceStore.load(context.applicationContext, DEV_CONSOLE_ID))
     currentSpace = WorldStore.load(context.applicationContext, DEV_CONSOLE_ID, System.currentTimeMillis()).location
-    log("dev console ready")
-    log("chat restored: ${messages.size} 条")
-    log("provider=${config.provider} model=${config.model()}")
-    log("endpoint=${config.endpoint()}")
-    log("character=${if (character.isBlank) "(未设置)" else character.systemPrompt()}")
-    log("items=${items.size} 件")
-    log("spaces=${spaces.size} 个")
+    emit(DevEvent.READY)
+    emit(DevEvent.RESTORED, messages.size.toLong())
+    if (character.isBlank) emit(DevEvent.CHARACTER_EMPTY) else emit(DevEvent.CHARACTER_SET)
+    emit(DevEvent.ITEMS, items.size.toLong())
+    emit(DevEvent.SPACES, spaces.size.toLong())
+  }
+
+  // 发送中每 80ms 刷新一次耗时显示;结束就停
+  LaunchedEffect(sending) {
+    while (sending) {
+      elapsedMs = System.currentTimeMillis() - startedAt
+      delay(80)
+    }
   }
 
   /** 物品目录的增删:每次都整体写盘,和主聊天([MainViewModel])那边的做法一致。 */
   fun addItem(name: String, description: String) {
     items.add(Item(ItemStore.newId(), name, description))
     ItemStore.save(context.applicationContext, DEV_CONSOLE_ID, items)
-    log("item added: $name")
+    emit(DevEvent.ITEM_ADDED)
   }
 
   fun deleteItem(item: Item) {
     items.removeAll { it.id == item.id }
     ItemStore.save(context.applicationContext, DEV_CONSOLE_ID, items)
-    log("item deleted: ${item.name}")
+    emit(DevEvent.ITEM_DELETED)
   }
 
   /** 空间拓扑的维护:与主聊天的空间管理器同一套语义(同名不重复、删除不动当前地点)。 */
@@ -314,14 +375,14 @@ fun DevConsole(
     if (trimmed.isEmpty() || spaces.any { it.name == trimmed }) return false
     spaces.add(Space(SpaceStore.newId(), trimmed, description = description.trim()))
     SpaceStore.save(context.applicationContext, DEV_CONSOLE_ID, spaces)
-    log("space added: $trimmed")
+    emit(DevEvent.SPACE_ADDED)
     return true
   }
 
   fun deleteSpace(space: Space) {
     if (!spaces.removeAll { it.id == space.id }) return
     SpaceStore.save(context.applicationContext, DEV_CONSOLE_ID, spaces)
-    log("space deleted: ${space.name}")
+    emit(DevEvent.SPACE_DELETED)
   }
 
   fun changeFollowers(space: Space, delta: Int) {
@@ -337,39 +398,32 @@ fun DevConsole(
     currentSpace = space.name
     val stored = WorldStore.load(context.applicationContext, DEV_CONSOLE_ID, System.currentTimeMillis())
     WorldStore.save(context.applicationContext, DEV_CONSOLE_ID, stored.at(space.name))
-    log("location: ${space.name}")
+    emit(DevEvent.LOCATION_CHANGED)
   }
-
-  /** 本次要用的 KEY 条目:先按接口地址匹配,再按模型名,最后退回第一条。 */
-  fun resolveKeyObject(): ApiKey? {
-    val stored = ApiKeyStore.load(context)
-    val targetUrl = config.url.trim().trimEnd('/')
-    val model = config.model()
-    return stored.firstOrNull { it.url.trim().trimEnd('/') == targetUrl }
-      ?: stored.firstOrNull { it.model.trim().equals(model, ignoreCase = true) }
-      ?: stored.firstOrNull()
-  }
-
-  /** 本次要用的 KEY 原文;没有可用配置时为空串。 */
-  fun resolveKey(): String = resolveKeyObject()?.key.orEmpty()
 
   /**
-   * 一键改请求配置(模型 / 深度思考 / 联网搜索):改完立刻落盘并写一行日志。
+   * 把控制台当前配置绑定到唯一一条已保存的凭据上。
+   *
+   * 端点先归一化再逐字比较(见 [DevConsoleEndpoint.bind]):不按域名、不按模型、
+   * 也不退回「第一条保存的 KEY」—— 那会把请求发到别的账上。
+   */
+  fun bindCredential(): DevCredential =
+    DevConsoleEndpoint.bind(config.endpoint(), ApiKeyStore.load(context))
+
+  /**
+   * 一键改请求配置(模型 / 深度思考 / 联网搜索):改完立刻落盘并写一行事件。
    *
    * [next] 为 null 表示请求体不是合法 JSON 对象 —— 这时只提示,不动配置,
    * 免得用户以为「点了没反应」。返回是否真的改了。
    */
   fun applyConfig(next: DevRequestConfig?, what: String): Boolean {
     if (next == null) {
-      log("error: $what 改不了 —— 请求体不是合法 JSON 对象")
+      emit(DevEvent.CONFIG_INVALID)
       return false
     }
     config = next
     DevConsoleStore.save(context, next)
-    log(
-      "config: $what → model=${next.rawModel()} " +
-        "thinking=${next.thinkingEnabled()} search=${next.searchEnabled()}"
-    )
+    emit(DevEvent.CONFIG_SAVED)
     return true
   }
 
@@ -378,21 +432,48 @@ fun DevConsole(
    *
    * 拼法就是 [DevRequestConfig.payload];这里**不往 [messages] 里加这条 user 消息**——
    * 它还没发出去。等用户在编辑页点发送时才进会话(见 [dispatch]),取消就整轮作废。
+   *
+   * 返回是否拼好了报文(false 时调用方把原文放回输入框)。
    */
-  fun stage(text: String) {
-    if (sending) return
+  fun stage(text: String): Boolean {
+    if (sending) return false
     // 控制台角色切到 Self-insert 时,控制台发的每轮对话也由时间管理器注入本地时间
     val injectTime = mode == RoleplayMode.SELF_INSERT
-    if (resolveKey().isBlank()) {
-      log("error: 没有可用的 API KEY")
-      append(
-        DevMsg.intersect(
-          "没有可用的 API KEY。请到「我 → API KEY 管理」里添加一条与 ${config.provider} 地址匹配的配置。",
-          error = true,
-          peerUid = peerUid,
+    val credential = when (val bound = bindCredential()) {
+      is DevCredential.EndpointInvalid -> {
+        emit(DevEvent.ENDPOINT_INVALID)
+        append(
+          DevMsg.intersect(
+            "请求地址不是可用的 HTTPS 端点:只能写 https 地址,不能带查询串、片段或账号密码。请到「请求体」里把接口地址改对。",
+            error = true,
+            peerUid = peerUid,
+          )
         )
-      )
-      return
+        return false
+      }
+      is DevCredential.KeyMissing -> {
+        emit(DevEvent.KEY_MISSING)
+        append(
+          DevMsg.intersect(
+            "没有可用的 API KEY。请到「我 → API KEY 管理」里添加一条地址与 ${config.provider} 端点完全一致的配置。",
+            error = true,
+            peerUid = peerUid,
+          )
+        )
+        return false
+      }
+      is DevCredential.KeyAmbiguous -> {
+        emit(DevEvent.KEY_AMBIGUOUS)
+        append(
+          DevMsg.intersect(
+            "这个端点匹配到多条 API KEY 配置,无法判断该用哪一把:请先在「API KEY 管理」里删掉重复的地址。",
+            error = true,
+            peerUid = peerUid,
+          )
+        )
+        return false
+      }
+      is DevCredential.Bound -> bound
     }
     val message = DevMsg.me(
       text,
@@ -401,123 +482,276 @@ fun DevConsole(
     )
     // 记忆库:和控制台自己的记忆状态同口径 —— 已总结的轮次不再注入原文
     val memory = MemoryStore.load(context.applicationContext, DEV_CONSOLE_ID)
-    val payload = config.payload(messages.toList() + message, character, items, memory)
-    pending = PendingRequest(payload = payload, text = text, injectTime = injectTime)
-    log("draft: 请求体已拼好 (${payload.length} chars),改完再点发送才会真正发出")
+    val payload = DevConsoleCore.prepare(config, messages.toList() + message, character, items, memory)
+    pending = PendingRequest(payload = payload, text = text, injectTime = injectTime, credential = credential)
+    emit(DevEvent.DRAFT_READY, payload.length.toLong())
+    return true
   }
 
   /**
    * 第二下发送(「本次请求体」页里的发送):把用户手改过的报文逐字发出去,不再重新拼。
    *
-   * [payload] 是编辑页里的最终文本,原样交给 [DevApiClient];模型名以它为准确,
+   * [payload] 是编辑页里的最终文本,原样交给 [DevConsoleCore.send];模型名以它为准确,
    * 因为它可能被改成别的模型(消耗统计要跟着变)。
+   *
+   * 用 [PendingRequest.credential]:发送与用量归属是同一条已绑定的 KEY 与同一个归一化端点。
    */
-  fun dispatch(payload: String, text: String, injectTime: Boolean) {
-    val endpoint = config.endpoint()
+  fun dispatch(staged: PendingRequest, payload: String) {
+    // 防重复发起:一次只允许一笔在飞(取消后 activeJob 才清空)
+    if (sending) return
+    val credential = staged.credential
+    val endpoint = credential.endpoint
     val provider = config.provider
     val model = runCatching { JSONObject(payload).optString("model") }.getOrDefault("")
       .ifBlank { config.model() }
-    val apiKey = resolveKey()
+    val streaming = runCatching { JSONObject(payload).optBoolean("stream", false) }.getOrDefault(false)
     append(
       DevMsg.me(
-        text,
-        time = if (injectTime) TimeManager.nowDateTime() else null,
+        staged.text,
+        time = if (staged.injectTime) TimeManager.nowDateTime() else null,
         peerUid = peerUid,
       )
     )
-    log("--> POST $endpoint")
-    log("--> key ${maskKey(apiKey)} model=$model msgs=${messages.size}")
-    log("--> body ${payload.replace("\n", " ")}")
-
+    emit(DevEvent.REQUEST_STARTED)
     sending = true
-    scope.launch {
-      val result = DevApiClient.chat(apiKey, payload, endpoint)
-      sending = false
-      val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-      // 思考链单独提出来:这一轮模型想的什么,调试时要能看见,而不是混在原始响应那一整段 JSON 里
-      val thinking = (result as? DevApiResult.Ok)?.reasoning
-        ?.takeIf { it.isNotBlank() && it != result.text }
-        .orEmpty()
-      exchanges.add(
-        DevExchange(
-          index = exchanges.size + 1,
-          time = time,
-          provider = provider,
-          endpoint = endpoint,
-          status = result.statusCode,
-          request = payload,
-          response = result.raw.ifBlank { "(没有响应体)" },
-          thinking = thinking,
-        )
-      )
-      when (result) {
-        is DevApiResult.Ok -> {
-          log("<-- ${result.statusCode} ok, ${result.text.length} chars")
-          // 思考链有没有真的回来,日志里留一行:开了思考却拿到 0 字,说明服务端根本没给
-          log(
-            if (thinking.isNotEmpty()) "thinking: ${thinking.length} chars"
-            else "thinking: (无思考内容)"
-          )
-          append(
-            DevMsg.intersect(
-              result.text,
-              time = if (injectTime) TimeManager.nowDateTime() else null,
-              peerUid = peerUid,
-              thinking = thinking.ifEmpty { null },
-            )
-          )
-          // 即时记忆层:轮数按控制台自己的对话校正,攒够 20 轮就总结一次(与主聊天同一套规则)
-          val rounds = consoleRounds()
-          val memoryBefore = MemoryStore.load(context.applicationContext, DEV_CONSOLE_ID)
-          val afterRound = MemoryStore.afterRound(
-            context = context.applicationContext,
-            friendId = DEV_CONSOLE_ID,
-            roundsCount = rounds.size,
-            injectedBlock = memoryBefore.injectBlock,
-          )
-          if (afterRound.needsSummary) {
-            val launched = MemoryJobs.launch(
-              context = context.applicationContext,
-              friendId = DEV_CONSOLE_ID,
-              apiKey = resolveKeyObject(),
-              state = afterRound,
-              rounds = rounds,
-            ) { summary ->
-              log(
-                when (summary) {
-                  null -> "memory: 总结已在跑,本次跳过"
-                  is MemorySummaryResult.Ok -> "memory: 总结完成 ${summary.actualTokens} token"
-                  is MemorySummaryResult.Fail -> "memory error: ${summary.message}"
-                }
-              )
-            }
-            if (launched) log("memory: 开始总结前 ${ImmediateMemoryState.SUMMARY_EVERY} 轮")
-          }
-          // 控制台发的请求同样花钱:一次成功调用落一条流水,归到「开发者控制台」这个伪窗口
-          withContext(Dispatchers.IO) {
-            UsageLog.record(
-              context = context,
-              keyGroupId = DEV_CONSOLE_GROUP,
-              model = model,
-              chatWindowId = DEV_CONSOLE_GROUP,
-              usage = result.usage
-            )
-          }
-        }
+    startedAt = System.currentTimeMillis()
+    elapsedMs = 0L
+    httpStatus = null
+    requestState = DevRequestState.SENDING
 
-        is DevApiResult.Fail -> {
-          log("<-- ${result.statusCode} fail: ${result.message}")
-          append(DevMsg.intersect(result.message, error = true, peerUid = peerUid))
-        }
+    // 一笔请求只记一次账:结果与取消两条终态回调里先到的那个赢
+    var recorded = false
+    var cancelledUsage: ApiUsage? = null
+    // 已经落账的那个终态:取消与结果撞在一起时,界面显示的状态要与账本一致
+    var recordedState: DevRequestState? = null
+    var recordedCode: Int? = null
+    fun recordOnce(result: DevApiResult?, cancelled: Boolean, elapsed: Long) {
+      if (recorded) return
+      recorded = true
+      val usage = DevApiClient.usageOf(result) ?: if (cancelled) cancelledUsage else null
+      val ok = !cancelled && result is DevApiResult.Ok
+      recordedState = when {
+        ok -> DevRequestState.OK
+        cancelled -> DevRequestState.CANCELLED
+        else -> DevRequestState.FAILED
+      }
+      recordedCode = result?.statusCode?.takeIf { it > 0 }
+      val call = UsagePlan.devConsole(
+        endpoint = endpoint,
+        model = model,
+        usage = usage,
+        latencyMs = elapsed,
+        isStream = streaming,
+        status = if (ok) UsageStatus.SUCCESS else UsageStatus.ERROR,
+        now = startedAt,
+      )
+      if (usage != null) {
+        // 有 usage:成功 / 失败 / 取消都按流水记下这笔真实消耗
+        UsageLog.record(context, call)
+      } else {
+        // 没有 usage:不编 token,只留「为什么没有」这条事实
+        UsageUnmetered.record(
+          context, call,
+          if (cancelled) MeteringStatus.CANCELLED else MeteringStatus.REQUEST_FAILED,
+        )
       }
     }
+
+    val job = scope.launch(start = CoroutineStart.LAZY) {
+      try {
+        val response = DevConsoleCore.send(
+          apiKey = credential.apiKey,
+          payload = payload,
+          endpoint = endpoint,
+          onRequestCancelled = { recordOnce(null, true, System.currentTimeMillis() - startedAt) },
+          onRequestResult = { recordOnce(it, false, System.currentTimeMillis() - startedAt) },
+          onCancelledUsage = { cancelledUsage = it },
+        )
+        val result = response.result
+        val elapsed = System.currentTimeMillis() - startedAt
+        sending = false
+        elapsedMs = elapsed
+        httpStatus = result.statusCode.takeIf { it > 0 }
+        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        // 思考链单独提出来:这一轮模型想的什么,调试时要能看见,而不是混在原始响应那一整段 JSON 里
+        val thinking = (result as? DevApiResult.Ok)?.reasoning
+          ?.takeIf { it.isNotBlank() && it != result.text }
+          .orEmpty()
+        // 报文可达 1 MiB:脱敏要跑四遍正则,别在组合线程上做
+        val pattern = DevRedact.patternFor(knownKeys + credential.apiKey)
+        val entry = withContext(Dispatchers.Default) {
+          DevExchange(
+            index = nextExchange,
+            time = time,
+            provider = provider,
+            endpoint = endpoint,
+            status = result.statusCode,
+            request = DevRedact.mask(payload, pattern),
+            response = DevRedact.mask(response.response, pattern).ifBlank { "(没有响应体)" } +
+              (if (response.truncated) "\n[响应捕获已截断]" else "") +
+              (if (response.rawExact || response.truncated) "" else "\n[流式响应捕获的尾部可能不完整]"),
+            thinking = DevRedact.mask(thinking, pattern),
+          )
+        }
+        nextExchange += 1
+        exchanges.add(entry)
+        while (exchanges.size > MAX_EXCHANGES) exchanges.removeAt(0)
+        when (result) {
+          is DevApiResult.Ok -> {
+            requestState = DevRequestState.OK
+            emit(DevEvent.REQUEST_OK, result.statusCode.toLong(), elapsed)
+            append(
+              DevMsg.intersect(
+                result.text,
+                time = if (staged.injectTime) TimeManager.nowDateTime() else null,
+                peerUid = peerUid,
+                thinking = thinking.ifEmpty { null },
+              )
+            )
+            // 即时记忆层:轮数按控制台自己的对话校正,攒够 20 轮就总结一次(与主聊天同一套规则)
+            val rounds = consoleRounds()
+            val memoryBefore = MemoryStore.load(context.applicationContext, DEV_CONSOLE_ID)
+            val afterRound = MemoryStore.afterRound(
+              context = context.applicationContext,
+              friendId = DEV_CONSOLE_ID,
+              roundsCount = rounds.size,
+              injectedBlock = memoryBefore.injectBlock,
+            )
+            if (afterRound.needsSummary) {
+              // 记忆总结用的也是同一把已绑定的 KEY,不另找一条
+              val memoryKey = ApiKey(
+                id = credential.keyId,
+                name = config.provider,
+                model = model,
+                url = endpoint,
+                key = credential.apiKey,
+              )
+              val launched = MemoryJobs.launch(
+                context = context.applicationContext,
+                friendId = DEV_CONSOLE_ID,
+                apiKey = memoryKey,
+                state = afterRound,
+                rounds = rounds,
+              ) { summary ->
+                when (summary) {
+                  null -> emit(DevEvent.MEMORY_SKIPPED)
+                  is MemorySummaryResult.Ok -> emit(DevEvent.MEMORY_DONE, summary.actualTokens.toLong())
+                  is MemorySummaryResult.Fail -> emit(DevEvent.MEMORY_FAILED)
+                }
+              }
+              if (launched) {
+                emit(DevEvent.MEMORY_STARTED, ImmediateMemoryState.SUMMARY_EVERY.toLong())
+              }
+            }
+          }
+
+          is DevApiResult.Fail -> {
+            requestState = DevRequestState.FAILED
+            // 失败文案可能带着服务商回显的请求头 / KEY:先脱敏再展示与落盘
+            val message = redact(result.message)
+            if (result.statusCode > 0) {
+              emit(DevEvent.REQUEST_FAILED, result.statusCode.toLong(), elapsed)
+            } else {
+              emit(DevEvent.REQUEST_ABORTED, elapsed)
+            }
+            append(DevMsg.intersect(message, error = true, peerUid = peerUid))
+          }
+        }
+      } catch (e: CancellationException) {
+        val elapsed = System.currentTimeMillis() - startedAt
+        elapsedMs = elapsed
+        // 结果回调先落账、协程随后才被取消:界面照账本说同一件事,别再报一次「已取消」
+        requestState = recordedState ?: DevRequestState.CANCELLED
+        httpStatus = recordedCode
+        if (recordedState == null) emit(DevEvent.REQUEST_CANCELLED, elapsed)
+        throw e
+      } finally {
+        sending = false
+        activeJob = null
+      }
+    }
+    // 先挂上 job 再启动:否则请求要是不挂起就返回,这里会把已完成的 Job 写回状态里
+    activeJob = job
+    job.start()
+  }
+
+  /** 把当前输出区整段复制到剪贴板(内容是脱敏后的事件行)。 */
+  fun copyLogs() {
+    val text = logs.joinToString("\n") { it.render(t(it.event.label)) }
+    clipboard.setText(AnnotatedString(text))
+    logNotice = "已复制 ${logs.size} 行到剪贴板"
+  }
+
+  /** 把当前输出区存成文件:IO 线程写,临时文件 + 改名(不覆盖、不半截)。 */
+  fun saveLogs() {
+    // 附录 B / 统一导出授权门:默认保存位置导出前先拿到「所有文件访问权限」
+    if (!ExportAccess.requireAllFiles(context)) {
+      logNotice = ExportAccess.DENY_BODY
+      return
+    }
+    val snapshot = logs.map { it.render(t(it.event.label)) }
+    scope.launch {
+      logNotice = withContext(Dispatchers.IO) {
+        runCatching { DevLogFiles.save(context, snapshot) }.fold(
+          onSuccess = { "已保存:${it.absolutePath}" },
+          onFailure = { "保存失败:${it.message ?: "无法写入外部存储"}" },
+        )
+      }
+    }
+  }
+
+  fun clearLogs() {
+    logs.clear()
+    logNotice = null
+    emit(DevEvent.CLEARED)
+  }
+
+  /** 本应用命令;返回是否认出了这条命令。 */
+  fun runCommand(raw: String): Boolean {
+    when (raw.trim().substringBefore(' ')) {
+      "/help" -> emit(DevEvent.HELP)
+      "/clear" -> clearLogs()
+      "/copy" -> copyLogs()
+      "/save" -> saveLogs()
+      "/pause" -> following = false
+      "/follow" -> following = true
+      "/history" -> showHistory = true
+      "/raw" -> showExchanges = true
+      "/cancel" -> {
+        if (sending) activeJob?.cancel()
+      }
+      else -> return false
+    }
+    return true
+  }
+
+  /** 输入区回车的总入口:命令 / 消息 / 记历史。 */
+  fun submitInput(raw: String) {
+    val text = raw.trim()
+    if (text.isEmpty()) return
+    if (text.startsWith("/") && !text.startsWith("//") && sending) {
+      // 发送中只放行命令(比如 /cancel),不发起第二笔
+      if (runCommand(text)) draftText = ""
+      return
+    }
+    if (sending) return
+    history.add(raw)
+    while (history.size > MAX_HISTORY) history.removeAt(0)
+    draftText = ""
+    if (text.startsWith("/") && !text.startsWith("//")) {
+      if (!runCommand(text)) emit(DevEvent.UNKNOWN_COMMAND)
+      return
+    }
+    // `//` 开头表示「正文本身以 / 开头」,把第一个 / 去掉再发
+    val body = if (text.startsWith("//")) text.substring(1) else text
+    if (!stage(body)) draftText = raw
   }
 
   Box(modifier.fillMaxSize()) {
     Column(
       Modifier
         .fillMaxSize()
-        .background(AppTheme.colors.background)
+        .background(TerminalBackground)
     ) {
       if (selectionMode) {
         // 多选顶栏:全选 / 复制 / 删除,返回键退出多选
@@ -530,7 +764,7 @@ fun DevConsole(
             // 按聊天顺序复制,而不是按点选顺序:复制出去要能直接读
             val picked = messages.filter { msg -> selected.any { it === msg } }
             clipboard.setText(AnnotatedString(picked.joinToString("\n") { it.text }))
-            log("copy: ${picked.size} 条")
+            emit(DevEvent.COPIED, picked.size.toLong())
             selected.clear()
           },
           onDelete = {
@@ -540,9 +774,10 @@ fun DevConsole(
       } else {
         DevConsoleTopBar(
           title = "${config.provider} · ${ModelNames.display(config.model())}",
+          chat = showChat,
           onBack = onBack,
-          onLog = { showLog = true },
-          onExchanges = { showExchanges = true }
+          onToggleChat = { showChat = !showChat },
+          onExchanges = { showExchanges = true },
         )
         // 模型 / 深度思考 / 联网搜索三个按钮:点一下就改请求配置,不用进「请求体」页手写 JSON
         DevRequestBar(
@@ -556,48 +791,71 @@ fun DevConsole(
           },
         )
       }
-      MessageList(
-        Modifier.weight(1f),
-        messages = messages,
-        sending = sending,
-        showCodes = showCodes,
-        selected = selected,
-        selectionMode = selectionMode,
-        menuMsg = menuMsg,
-        onLongPress = { msg ->
-          if (selectionMode) toggleSelect(selected, msg) else menuMsg = msg
-        },
-        onTap = { msg -> if (selectionMode) toggleSelect(selected, msg) },
-        onDismissMenu = { menuMsg = null },
-        onCopyOne = { msg ->
-          clipboard.setText(AnnotatedString(msg.text))
-          log("copy: 1 条")
-          menuMsg = null
-        },
-        onDeleteOne = { msg ->
-          menuMsg = null
-          pendingDelete = listOf(msg)
-        },
-        onRollbackOne = { msg ->
-          menuMsg = null
-          pendingRollback = msg
-        },
-        onMultiSelect = { msg ->
-          menuMsg = null
-          selected.clear()
-          selected.add(msg)
-        },
-      )
-      ChatBottomBar(
-        // 第一下只拼报文、开「本次请求体」页;真正发出在那一页的发送按钮里
-        onSend = { stage(it) },
-        // 输入内容由控制台托管:取消本轮时要把原文放回输入框
+      // 对话视图与多选视图共用同一块列表;多选时顶栏换成了操作条,终端区让位
+      if (showChat || selectionMode) {
+        MessageList(
+          Modifier.weight(1f),
+          messages = messages,
+          sending = sending,
+          showCodes = showCodes,
+          selected = selected,
+          selectionMode = selectionMode,
+          menuMsg = menuMsg,
+          onLongPress = { msg ->
+            if (selectionMode) toggleSelect(selected, msg) else menuMsg = msg
+          },
+          onTap = { msg -> if (selectionMode) toggleSelect(selected, msg) },
+          onDismissMenu = { menuMsg = null },
+          onCopyOne = { msg ->
+            clipboard.setText(AnnotatedString(msg.text))
+            emit(DevEvent.COPIED, 1)
+            menuMsg = null
+          },
+          onDeleteOne = { msg ->
+            menuMsg = null
+            pendingDelete = listOf(msg)
+          },
+          onRollbackOne = { msg ->
+            menuMsg = null
+            pendingRollback = msg
+          },
+          onMultiSelect = { msg ->
+            menuMsg = null
+            selected.clear()
+            selected.add(msg)
+          },
+        )
+      } else {
+        // 状态行:执行状态 · 耗时 · HTTP 状态码
+        DevStatusStrip(
+          state = requestState,
+          elapsedMs = elapsedMs,
+          statusCode = httpStatus,
+        )
+        DevConsoleTerminal(
+          modifier = Modifier.weight(1f),
+          logs = logs,
+          following = following,
+          onFollowChange = { following = it },
+          notice = logNotice,
+          onCopy = { copyLogs() },
+          onSave = { saveLogs() },
+          onClear = { clearLogs() },
+        )
+      }
+      DevTerminalInput(
         draft = draftText,
         onDraftChange = { draftText = it },
+        mask = secretMask,
+        enabled = true,
+        sending = sending,
+        historyCount = history.size,
+        onCancel = { activeJob?.cancel() },
+        onHistory = { showHistory = true },
         sheetOpen = attachOpen,
         onSheetOpenChange = { attachOpen = it },
+        onSubmit = { submitInput(it) },
         sheet = {
-          // 和主聊天同一套底部面板:点加号从屏幕底边长出来,输入栏被顶上去
           AttachSheet(
             listOf(
               // 「全部显示」:和主聊天附件面板里那一项同一套开关,打开后每条气泡下面带上它自己的编码
@@ -607,6 +865,10 @@ fun DevConsole(
               ) {
                 showCodes = !showCodes
                 attachOpen = false
+              },
+              AttachEntry(if (showChat) "终端视图" else "对话视图", R.drawable.ui_menu_bars) {
+                attachOpen = false
+                showChat = !showChat
               },
               AttachEntry("请求体", R.drawable.ui_dev_request) {
                 attachOpen = false
@@ -631,6 +893,10 @@ fun DevConsole(
                 attachOpen = false
                 showMode = true
               },
+              AttachEntry("历史记录", R.drawable.ui_menu_bars) {
+                attachOpen = false
+                showHistory = true
+              },
             )
           )
         },
@@ -640,7 +906,7 @@ fun DevConsole(
     // 返回键:先收菜单,再退多选,最后才是离开控制台
     BackHandler(enabled = menuMsg != null) { menuMsg = null }
     BackHandler(enabled = menuMsg == null && selectionMode) { selected.clear() }
-    // 附件面板展开时,返回先收面板(和主聊天一致)
+    // 工具面板展开时,返回先收面板(和主聊天一致)
     BackHandler(enabled = attachOpen) { attachOpen = false }
 
     val confirmDelete = pendingDelete
@@ -694,6 +960,24 @@ fun DevConsole(
       )
     }
 
+    val historyOffset by animateFloatAsState(
+      targetValue = if (showHistory) 0f else 1f,
+      animationSpec = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
+      )
+    )
+    if (showHistory) {
+      DevHistoryPage(
+        Modifier.percentOffsetX(historyOffset),
+        history = history.toList(),
+        redact = { redact(it) },
+        onPick = { draftText = it; showHistory = false },
+        onClear = { history.clear() },
+        onBack = { showHistory = false },
+      )
+    }
+
     val draftOffset by animateFloatAsState(
       targetValue = if (pending != null) 0f else 1f,
       animationSpec = spring(
@@ -706,55 +990,16 @@ fun DevConsole(
       StagedRequestEditor(
         Modifier.percentOffsetX(draftOffset),
         payload = staged.payload,
-        endpoint = config.endpoint(),
+        endpoint = staged.credential.endpoint,
         onCancel = {
-          log("draft discarded, ${staged.payload.length} chars")
+          emit(DevEvent.DRAFT_DISCARDED, staged.payload.length.toLong())
           // 本轮作废,原文放回输入框,用户接着改就是了
           draftText = staged.text
           pending = null
         },
         onSend = { edited ->
           pending = null
-          dispatch(edited, staged.text, staged.injectTime)
-        }
-      )
-    }
-
-    val logOffset by animateFloatAsState(
-      targetValue = if (showLog) 0f else 1f,
-      animationSpec = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
-      )
-    )
-    if (showLog) {
-      LogTerminal(
-        Modifier.percentOffsetX(logOffset),
-        logs = logs,
-        config = config,
-        notice = logNotice,
-        onBack = {
-          showLog = false
-          logNotice = null
-        },
-        onClear = {
-          logs.clear()
-          log("log cleared")
-          logNotice = null
-        },
-        onCopy = {
-          clipboard.setText(AnnotatedString(logs.joinToString("\n")))
-          logNotice = "已复制 ${logs.size} 行到剪贴板"
-        },
-        onSave = {
-          val snapshot = logs.toList()
-          scope.launch {
-            logNotice = runCatching { DevLogFiles.save(context, snapshot) }
-              .fold(
-                onSuccess = { "已保存:${it.absolutePath}" },
-                onFailure = { "保存失败:${it.message ?: "无法写入外部存储"}" }
-              )
-          }
+          dispatch(staged, edited)
         }
       )
     }
@@ -789,7 +1034,7 @@ fun DevConsole(
         onSave = { saved ->
           config = saved
           DevConsoleStore.save(context, saved)
-          log("config saved: ${saved.provider} / ${saved.model()}")
+          emit(DevEvent.CONFIG_SAVED)
           showEditor = false
         }
       )
@@ -836,7 +1081,7 @@ fun DevConsole(
           val saved = DevCharacter(name = name, role = role, personality = personality)
           character = saved
           DevConsoleStore.saveCharacter(context, saved)
-          log("character saved: ${saved.systemPrompt()}")
+          emit(DevEvent.CHARACTER_SET)
           showCharacter = false
         }
       )
@@ -945,7 +1190,7 @@ fun DevConsole(
       DevInspectorToolsPage(
         Modifier.percentOffsetX(inspectorOffset),
         target = viewModel.currentChat?.friend ?: viewModel.chats.lastOrNull()?.friend,
-        onLog = { line -> log(line) },
+        onResult = { event -> emit(event) },
         onBack = { showInspectorTools = false },
       )
     }
@@ -1046,6 +1291,8 @@ private data class PendingRequest(
   val payload: String,
   val text: String,
   val injectTime: Boolean,
+  /** 这一轮用的凭据(端点与 KEY 是绑定的那一条):发送与用量归属都用它。 */
+  val credential: DevCredential.Bound,
 )
 
 /**
@@ -1276,22 +1523,22 @@ private fun DevCharacterInfoPage(
   }
 }
 
-/** KEY 只露头尾,日志里不留完整密钥。 */
-private fun maskKey(key: String): String =
-  if (key.length <= 8) "****" else "${key.take(4)}...${key.takeLast(4)}"
-
-/** 顶栏:返回 + 居中标题 + 右上两个入口(日志 / 报文)。其余入口挪到底部附件按钮里。 */
+/**
+ * 顶栏(终端风格):返回 + 标题 + 右上两个入口(对话↔终端 / 报文)。
+ * 其余入口挪到输入区的工具面板里。
+ */
 @Composable
 private fun DevConsoleTopBar(
   title: String,
+  chat: Boolean,
   onBack: () -> Unit,
-  onLog: () -> Unit,
-  onExchanges: () -> Unit
+  onToggleChat: () -> Unit,
+  onExchanges: () -> Unit,
 ) {
   Row(
     Modifier
       .fillMaxWidth()
-      .background(AppTheme.colors.background)
+      .background(TerminalBackground)
       .statusBarsPadding(),
     verticalAlignment = Alignment.CenterVertically
   ) {
@@ -1302,24 +1549,23 @@ private fun DevConsoleTopBar(
         .clickable(onClick = onBack)
         .size(48.dp)
         .padding(14.dp),
-      tint = AppTheme.colors.icon
+      tint = TerminalGreen
     )
     // 标题占中间的剩余空间(两个入口是固定宽度),放不下就省略
     Text(
-      title,
+      "$ $title",
       Modifier
         .weight(1f)
-        .padding(horizontal = 4.dp, vertical = 14.dp),
-      fontSize = 15.sp,
-      fontWeight = FontWeight.Medium,
-      color = AppTheme.colors.textPrimary,
+        .padding(horizontal = 2.dp, vertical = 14.dp),
+      fontFamily = FontFamily.Monospace,
+      fontSize = 13.sp,
+      color = TerminalText,
       maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      textAlign = TextAlign.Center
+      overflow = TextOverflow.Ellipsis
     )
     Row {
-      TopAction("日志", onLog)
-      TopAction("报文", onExchanges)
+      DevTerminalAction(if (chat) "终端" else "对话", onClick = onToggleChat)
+      DevTerminalAction("报文", onClick = onExchanges)
     }
   }
 }
@@ -1361,6 +1607,7 @@ private fun DevRequestBar(
   Row(
     Modifier
       .fillMaxWidth()
+      .background(TerminalBackground)
       .horizontalScroll(rememberScrollState())
       .padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1404,12 +1651,12 @@ private fun DevBarChip(
 ) {
   Box(
     Modifier
-      .clip(RoundedCornerShape(8.dp))
+      .clip(RoundedCornerShape(6.dp))
       .background(
         when {
-          !enabled -> AppTheme.colors.textFieldBackground
-          active -> AppTheme.colors.iconCurrent
-          else -> AppTheme.colors.listItem
+          !enabled -> TerminalPanel
+          active -> TerminalGreen.copy(alpha = 0.18f)
+          else -> TerminalPanel
         }
       )
       .clickable(enabled = enabled, onClick = onClick)
@@ -1417,12 +1664,13 @@ private fun DevBarChip(
   ) {
     Text(
       text,
+      fontFamily = FontFamily.Monospace,
       fontSize = 11.sp,
       maxLines = 1,
       color = when {
-        !enabled -> AppTheme.colors.more
-        active -> AppTheme.colors.listItem
-        else -> AppTheme.colors.textPrimary
+        !enabled -> TerminalDim.copy(alpha = 0.55f)
+        active -> TerminalGreen
+        else -> TerminalText
       }
     )
   }
@@ -1679,27 +1927,89 @@ private fun toggleSelect(selected: MutableList<DevMsg>, msg: DevMsg) {
 }
 
 
+/** 耗时显示:1 秒以内按毫秒,否则按秒(两位小数)。 */
+internal fun formatElapsed(ms: Long): String =
+  if (ms < 1000L) "$ms ms" else String.format(Locale.US, "%.2f s", ms / 1000.0)
+
 /**
- * 日志窗口:Linux 终端的样子——深色底、等宽字体、每行带时间戳,底部自动跟随最新一行。
+ * 状态行:执行状态(就绪 / 发送中 / 成功 / 失败 / 已取消)· 耗时 · HTTP 状态码。
  *
- * 顶栏给三个动作:复制全部到剪贴板、存文件(用户目录下的「intersect日志」)、清空。
+ * 放在输出区与顶栏之间,输入区在上面输入、状态行在中间、连续输出在下面 ——
+ * 「现在在干什么、上一次花了多久」一眼能看到,不用翻日志去找。
  */
 @Composable
-private fun LogTerminal(
+private fun DevStatusStrip(
+  state: DevRequestState,
+  elapsedMs: Long?,
+  statusCode: Int?,
+) {
+  val color = when (state) {
+    DevRequestState.IDLE -> TerminalDim
+    DevRequestState.SENDING -> TerminalAmber
+    DevRequestState.OK -> TerminalGreen
+    DevRequestState.FAILED -> TerminalError
+    DevRequestState.CANCELLED -> TerminalAmber
+  }
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .background(TerminalPanel)
+      .padding(horizontal = 12.dp, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Box(
+      Modifier
+        .size(7.dp)
+        .clip(CircleShape)
+        .background(color)
+    )
+    Spacer(Modifier.width(6.dp))
+    Text(
+      state.label,
+      fontFamily = FontFamily.Monospace,
+      fontSize = 11.sp,
+      color = color,
+      maxLines = 1
+    )
+    if (elapsedMs != null) {
+      Spacer(Modifier.width(10.dp))
+      Text(
+        formatElapsed(elapsedMs),
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        color = TerminalDim,
+        maxLines = 1
+      )
+    }
+    Spacer(Modifier.weight(1f))
+    if (statusCode != null) {
+      Text(
+        "HTTP $statusCode",
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        color = if (statusCode in 200..299) TerminalGreen else TerminalError,
+        maxLines = 1
+      )
+    }
+  }
+}
+
+/**
+ * 历史记录页:最近执行过的输入(命令与消息),最新的在最上面。
+ *
+ * 点一条把它回填到输入框(原文,不是脱敏后的显示文本);也可以整段清空。
+ * 显示走 [redact],所以历史里万一粘过 KEY 也不会原样摆在屏幕上。
+ */
+@Composable
+private fun DevHistoryPage(
   modifier: Modifier = Modifier,
-  logs: List<String>,
-  config: DevRequestConfig,
-  notice: String?,
-  onBack: () -> Unit,
+  history: List<String>,
+  redact: (String) -> String,
+  onPick: (String) -> Unit,
   onClear: () -> Unit,
-  onCopy: () -> Unit,
-  onSave: () -> Unit
+  onBack: () -> Unit,
 ) {
   BackHandler { onBack() }
-  val listState = rememberLazyListState()
-  LaunchedEffect(logs.size) {
-    if (logs.isNotEmpty()) listState.animateScrollToItem(logs.lastIndex)
-  }
   Column(
     modifier
       .fillMaxSize()
@@ -1710,7 +2020,7 @@ private fun LogTerminal(
     Row(
       Modifier
         .fillMaxWidth()
-        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
       verticalAlignment = Alignment.CenterVertically
     ) {
       Icon(
@@ -1723,7 +2033,7 @@ private fun LogTerminal(
         tint = TerminalGreen
       )
       Text(
-        "dev@intersect:~/logs",
+        "dev@intersect:~/history",
         Modifier.weight(1f),
         fontFamily = FontFamily.Monospace,
         fontSize = 13.sp,
@@ -1731,65 +2041,42 @@ private fun LogTerminal(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
       )
-      TerminalAction("复制", onCopy)
-      TerminalAction("保存", onSave)
-      TerminalAction("清空", onClear)
+      DevTerminalAction("清空", enabled = history.isNotEmpty(), onClick = onClear)
+      DevTerminalAction("返回", onClick = onBack)
     }
-    Text(
-      "$ ${config.provider} / ${ModelNames.display(config.model())} / ${config.endpoint()}",
-      Modifier.padding(horizontal = 12.dp),
-      fontFamily = FontFamily.Monospace,
-      fontSize = 11.sp,
-      color = TerminalDim
-    )
-    if (notice != null) {
+    if (history.isEmpty()) {
       Text(
-        notice,
-        Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        "还没有输入过任何内容。",
+        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         fontFamily = FontFamily.Monospace,
-        fontSize = 11.sp,
-        color = TerminalGreen
+        fontSize = 12.sp,
+        color = TerminalDim
       )
+      return@Column
     }
-    Spacer(Modifier.height(4.dp))
-    Box(Modifier.weight(1f).fillMaxWidth()) {
-      LazyColumn(
-        Modifier
-          .fillMaxSize()
-          .padding(horizontal = 12.dp)
-      ) {
-        items(logs) { line ->
-          Text(
-            line,
-            Modifier.padding(vertical = 1.dp),
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            color = if (line.contains("error") || line.contains("fail")) TerminalRed else TerminalText
-          )
-        }
+    LazyColumn(
+      Modifier
+        .fillMaxSize()
+        .padding(horizontal = 12.dp)
+    ) {
+      itemsIndexed(history) { index, line ->
+        val number = history.size - index
+        Text(
+          "$number  ${redact(line)}",
+          Modifier
+            .fillMaxWidth()
+            .clickable { onPick(line) }
+            .padding(vertical = 8.dp),
+          fontFamily = FontFamily.Monospace,
+          fontSize = 12.sp,
+          color = TerminalText,
+          maxLines = 3,
+          overflow = TextOverflow.Ellipsis
+        )
       }
     }
   }
 }
-
-@Composable
-private fun TerminalAction(text: String, onClick: () -> Unit) {
-  Text(
-    text,
-    Modifier
-      .clickable(onClick = onClick)
-      .padding(horizontal = 8.dp, vertical = 6.dp),
-    fontFamily = FontFamily.Monospace,
-    fontSize = 12.sp,
-    color = TerminalGreen
-  )
-}
-
-private val TerminalBackground = Color(0xFF0C120E)
-private val TerminalText = Color(0xFFD7E3D6)
-private val TerminalGreen = Color(0xFF8BE07A)
-private val TerminalDim = Color(0xFF6E8672)
-private val TerminalRed = Color(0xFFF08A8A)
 
 /**
  * 「报文」页:每一轮一行抬头 + 请求体代码框 + 响应代码框(有思考链时多一个思考链框)。
@@ -1977,7 +2264,8 @@ private fun CodeBox(title: String, code: String) {
 
 /** 能解析成 JSON 就按 2 空格缩进展开,否则原样返回。 */
 private fun pretty(raw: String): String =
-  runCatching { JSONObject(raw).toString(2) }.getOrElse { raw }
+  // 整段 JSON 重新缩进会多出几份副本:超长报文原样显示,总比把组合线程卡住强
+  if (raw.length > PRETTY_LIMIT) raw else runCatching { JSONObject(raw).toString(2) }.getOrElse { raw }
 
 /**
  * 请求体编辑页:整段 JSON 就是一个代码框。
@@ -2273,7 +2561,7 @@ private fun specHint(spec: DevParamSpec): String = when {
 private fun DevInspectorToolsPage(
   modifier: Modifier = Modifier,
   target: User?,
-  onLog: (String) -> Unit,
+  onResult: (DevEvent) -> Unit,
   onBack: () -> Unit,
 ) {
   BackHandler { onBack() }
@@ -2326,7 +2614,7 @@ private fun DevInspectorToolsPage(
           }
           busy = false
           notice = text
-          onLog("inspector export: $text")
+          onResult(if (text.startsWith("导出失败")) DevEvent.INSPECTOR_EXPORT_FAILED else DevEvent.INSPECTOR_EXPORTED)
         }
       }
       Spacer(Modifier.height(8.dp))
@@ -2348,7 +2636,7 @@ private fun DevInspectorToolsPage(
           }
           busy = false
           notice = text
-          onLog("inspector inject: $text")
+          onResult(if (text.startsWith("注入失败")) DevEvent.INSPECTOR_INJECT_FAILED else DevEvent.INSPECTOR_INJECTED)
         }
       }
 

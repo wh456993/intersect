@@ -1,11 +1,14 @@
 package com.reimei.intersect.ui
 
 import android.content.Context
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
@@ -20,10 +23,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import com.reimei.intersect.data.ApiKeyStore
 import com.reimei.intersect.data.ChatStore
 import com.reimei.intersect.data.PriceConfigStore
@@ -31,11 +43,16 @@ import com.reimei.intersect.data.TimeManager
 import com.reimei.intersect.data.memory.MemoryPipeline
 import com.reimei.intersect.data.memory.MemoryRepair
 import com.reimei.intersect.data.memory.MemoryRepairDraft
+import com.reimei.intersect.data.memory.MemoryRepairReport
+import com.reimei.intersect.data.memory.MemoryRepairReportSetting
 import com.reimei.intersect.data.memory.NodeSummarizer
 import com.reimei.intersect.i18n.Text
 import com.reimei.intersect.i18n.t
 import com.reimei.intersect.ui.theme.AppTheme
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -51,6 +68,8 @@ private data class RepairData(
   val plan: MemoryRepair.Plan?,
   val status: MemoryRepair.Status?,
   val backups: List<BackupRow>,
+  /** 报告请求的输入 token 估算(确认页的「预计费用」在总是生成档要把它算进去)。 */
+  val reportInputTokens: Int,
 )
 
 /**
@@ -58,6 +77,16 @@ private data class RepairData(
  *
  * 界面顺序就是需求给的流水线:计数器(现状)→ 输入量 + 估价 → 选模型 → 用户确认 →
  * 备份 → 请求(提示词 + 拼接)→ 模型 → JSON → 解译 → 替换;任何一步失败都明确说「记忆未改动」。
+ *
+ * P0-U3 之后,确认页**只留四项**(U3-2):范围 / 预计请求次数 / 预计费用(仅「总是生成」档
+ * 把报告费算进去)/ 替换风险;现状、请求拆分、选模型与估价、备份列表都收进可折叠的「详情」。
+ *
+ * 修复成功之后可以再生成一份**报告**(大白话说明记忆变了哪里,见 [MemoryRepairReport]):
+ * - 档位两档([MemoryRepairReportSetting]):每次询问(默认)/ 总是生成,持久化;
+ * - 「每次询问」档下,点下重建前弹三选一弹窗(拒绝 / 仅一次 / 总是),写明「报告会额外产生
+ *   一次模型请求,预计费用约 X」;未选择退出就什么都不做,下次进来还会再弹;
+ * - 报告只读前后两份快照 JSON,**不碰数据库**:失败只把报告状态置「生成失败」,记忆不受影响,
+ *   可以单独重试。
  *
  * 三条消费约束:
  * - 除确认按钮之外不会发出任何请求 —— 打开弹窗、看估价、点模型都不花钱;
@@ -90,12 +119,27 @@ internal fun MemoryRepairSheet(
   var pendingRestore by remember(friendId) { mutableStateOf<BackupRow?>(null) }
   /** 重读信号:重建完 / 恢复完 +1,备份列表与现状跟着刷新。 */
   var tick by remember(friendId) { mutableStateOf(0) }
+  /** 「详情」折叠态:默认收起,确认页只露四项。 */
+  var showDetails by remember(friendId) { mutableStateOf(false) }
+  /** 报告状态(每角色一份 JSON 文件);null = 还没读出来。 */
+  var reportState by remember(friendId) { mutableStateOf<MemoryRepairReport.State?>(null) }
+  /** 「每次询问」档的三选一弹窗是否开着(未选择退出 → 什么都不做,下次还会再弹)。 */
+  var askReport by remember(friendId) { mutableStateOf(false) }
+  /** 报告档位(每次询问 / 总是生成),与持久化的设置同源。 */
+  var reportMode by remember(friendId) {
+    MemoryRepairReportSetting.init(context)
+    mutableStateOf(MemoryRepairReportSetting.mode)
+  }
 
   LaunchedEffect(friendId, tick) {
     loadError = null
     data = try {
       withContext(Dispatchers.IO) {
         val messages = MemoryRepair.messagesOf(context, friendId)
+        val summaryTexts = runCatching {
+          val snap = MemoryRepair.snapshot(context, friendId)
+          snap.nodes.map { it.text } + snap.micros.map { it.text }
+        }.getOrDefault(emptyList())
         RepairData(
           hasChat = messages != null,
           plan = messages?.let { MemoryRepair.plan(it, MemoryRepair.targetTokens(context, friendId)) },
@@ -103,6 +147,7 @@ internal fun MemoryRepairSheet(
           backups = MemoryRepair.files(context, friendId)
             .take(MemoryRepair.MAX_BACKUPS)
             .map { file -> BackupRow(file, MemoryRepair.read(file)) },
+          reportInputTokens = MemoryRepairReport.estimatedInputTokens(summaryTexts),
         )
       }
     } catch (cancelled: CancellationException) {
@@ -111,6 +156,9 @@ internal fun MemoryRepairSheet(
       loadError = t("读取记忆现状失败:{0}", e.message ?: t("未知错误"))
       null
     }
+    reportState = runCatching {
+      withContext(Dispatchers.IO) { MemoryRepairReport.read(context, friendId) }
+    }.getOrNull()
   }
 
   /**
@@ -166,6 +214,31 @@ internal fun MemoryRepairSheet(
     }
   }
 
+  /** 生成(或重试)这个角色的修复报告:只读前后快照 JSON,不碰数据库。 */
+  fun generateReport() {
+    val chosen = keys.firstOrNull { it.id == selected } ?: keys.firstOrNull()
+    if (chosen == null || busy) return
+    busy = true
+    rebuilding = false
+    progress = t("正在生成修复报告...")
+    scope.launch {
+      try {
+        val ok = MemoryRepairReport.generate(context, friendId, chosen) { state ->
+          scope.launch { reportState = state }
+        }
+        reportState = withContext(Dispatchers.IO) { MemoryRepairReport.read(context, friendId) }
+        if (!ok) result = t("报告没有生成成功,可以再点一次重试;记忆不受影响。")
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (e: Exception) {
+        result = t("报告没有生成成功:{0}", e.message ?: t("未知错误"))
+      } finally {
+        progress = null
+        busy = false
+      }
+    }
+  }
+
   // 假进度条:一次修复是几十次请求,手上只有「第几次 / 共几次」,拿不到可用的百分比;
   // 这里给一条先快后慢、**永远爬不到头**的示意条,让人看得见「在动」,而不是干瞪眼一行字。
   // 每 200ms 吃掉剩余空间的一小部分 ⇒ 数学上趋近 0.94 而不越界,不需要任何真实数据驱动。
@@ -186,6 +259,86 @@ internal fun MemoryRepairSheet(
   val key = keys.firstOrNull { it.id == selected }
   val ready = !busy && current != null && plan != null && key != null
 
+  /**
+   * 开始重建。[withReport] 决定修复成功后是否登记并生成报告(用户已同意)。
+   *
+   * 报告只用同一个 Key、同一个模型;失败只写报告状态,不影响已经提交的记忆。
+   */
+  fun beginRebuild(withReport: Boolean) {
+    val chosen = key ?: return
+    val currentPlan = plan ?: return
+    busy = true
+    rebuilding = true
+    result = null
+    progress = t("正在备份现有记忆...")
+    scope.launch {
+      try {
+        val outcome = MemoryRepair.rebuild(
+          context = context,
+          friendId = friendId,
+          apiKey = chosen,
+          plan = currentPlan,
+          messageCount = { chatCount(context, friendId) },
+          onProgress = { p ->
+            val stage = when (p.stage) {
+              MemoryRepair.Progress.Stage.Micro ->
+                t("微总结 第 {0}-{1} 轮", p.fromRound, p.toRound)
+
+              MemoryRepair.Progress.Stage.Node ->
+                t("大总结 第 {0}-{1} 轮", p.fromRound, p.toRound)
+            }
+            scope.launch { progress = t("{0}({1}/{2})", stage, p.done, p.total) }
+          },
+        )
+        result = when (outcome) {
+          is MemoryRepair.Outcome.Ok ->
+            t(
+              "已重建 {0} 条微总结 + {1} 条大总结(调用 {2} 次,用量 {3} + {4} token)。备份:{5}",
+              outcome.micros, outcome.nodes, outcome.calls,
+              outcome.promptTokens, outcome.completionTokens, outcome.backup.name,
+            )
+
+          is MemoryRepair.Outcome.Fail -> failText(outcome)
+        }
+        if (outcome is MemoryRepair.Outcome.Ok) {
+          onChanged()
+          val after = outcome.after
+          if (withReport && after != null) {
+            // 登记「待处理」→ 立刻生成一次(失败会停在「生成失败」,可以单独重试)
+            val state = MemoryRepairReport.request(
+              context = context,
+              friendId = friendId,
+              taskId = outcome.taskId,
+              beforePath = outcome.backup.absolutePath,
+              afterPath = after.absolutePath,
+            )
+            reportState = state
+            progress = t("正在生成修复报告...")
+            MemoryRepairReport.generate(context, friendId, chosen) { next ->
+              scope.launch { reportState = next }
+            }
+            reportState = withContext(Dispatchers.IO) { MemoryRepairReport.read(context, friendId) }
+          }
+        }
+        tick++
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (e: Exception) {
+        result = t("重建失败:{0}", e.message ?: t("未知错误"))
+      } finally {
+        progress = null
+        busy = false
+      }
+    }
+  }
+
+  // 确认页的「预计费用」:修复费 + 报告费(报告费只在「总是生成」档计入,见 U3-2)
+  val reportIncluded = reportMode == MemoryRepairReportSetting.ALWAYS
+  val repairCost = if (plan != null && key != null) MemoryRepair.estimateCost(priceConfig, key.model, plan) else 0.0
+  val reportCost = if (reportIncluded && key != null) {
+    MemoryRepairReport.estimateCost(priceConfig, key.model, current?.reportInputTokens ?: 0)
+  } else 0.0
+
   AlertDialog(
     onDismissRequest = { if (!busy) onClose() },
     title = { Text(t("记忆修复:全量重建")) },
@@ -201,61 +354,149 @@ internal fun MemoryRepairSheet(
         if (current == null && loadError == null) Note(t("正在统计聊天记录与现有记忆..."))
         loadError?.let { Note(it) }
 
-        val status = current?.status
-        if (status != null) {
-          Section(t("现状"))
-          Note(
-            t(
-              "对话 {0} 轮;记忆覆盖到第 {1} 轮(落后 {2} 轮);现有微总结 {3} 条、大总结 {4} 条;" +
-                "检测到脏大总结 {5} 条。",
-              status.rounds, status.covered, status.behind, status.micros, status.nodes, status.dirtyNodes,
-            ),
-          )
-        }
-
         if (current != null && !current.hasChat) Note(t("没有找到这个角色的聊天记录,无法重建。"))
         if (current != null && current.hasChat && plan == null) Note(t("聊天记录里还没有可重建的轮次。"))
 
+        // ── 确认摘要:只留四项(范围 / 预计请求次数 / 预计费用 / 替换风险) ──
         if (plan != null) {
-          Section(t("这次要做的事"))
+          Section(t("本次修复"))
+          Note(t("范围:全量重建第 1-{0} 轮", plan.totalRounds))
           Note(
-            t(
-              "全量重建第 1-{0} 轮:微总结 {1} 次请求(每 {2} 轮一条)+ 大总结 {3} 次请求" +
-                "(每 {4} 条微总结一条),共 {5} 次。",
-              plan.totalRounds, plan.batches.size, MemoryPipeline.MICRO_EVERY_ROUNDS,
-              plan.nodes.size, MemoryPipeline.MICRO_PER_NODE, plan.calls,
-            ),
+            if (reportIncluded) t("预计请求次数:{0} 次(含报告 1 次)", plan.calls + 1)
+            else t("预计请求次数:{0} 次", plan.calls)
           )
+          Note(t("预计费用约 {0}(输入按未命中缓存、输出按上限算)", UsageFmt.money(repairCost + reportCost, priceConfig)))
           Note(
             t(
-              "输入约 {0} token(估算,不含协议开销),输出上限 {1} token;" +
-                "超长原文按轮截断,与实时总结同一口径。",
-              plan.inputTokens, plan.outputTokens,
-            ),
-          )
-
-          Section(t("选模型与估价(输入按未命中缓存、输出按上限算)"))
-          keys.forEach { item ->
-            val cost = MemoryRepair.estimateCost(priceConfig, item.model, plan)
-            TextButton(onClick = { selected = item.id; result = null }, enabled = !busy) {
-              Text(
-                (if (selected == item.id) "✓ " else "") +
-                  "${item.name} · ${item.model} · " + t("约 {0}", UsageFmt.money(cost, priceConfig)),
-                fontSize = 12.sp,
-              )
-            }
-          }
-          if (keys.isEmpty()) Note(t("还没有配置 API KEY,先去「我 → API KEY 管理」加一条。"))
-
-          Section(t("代价与边界"))
-          Note(
-            t(
-              "重建成功后会替换这个角色现有的全部微总结与大总结;滚动状态(好感 / 生命 / 饥饿 / 时间 / 地点)保持不变。" +
+              "替换风险:成功后这个角色现有的全部微总结与大总结会被替换;滚动状态(好感 / 生命 / 饥饿 / 时间 / 地点)保持不变。" +
                 "重建前自动把现有记忆备份成文件(保留最近 {0} 份);中途任何一步失败都会中止,库里的记忆原样保留。",
               MemoryRepair.MAX_BACKUPS,
-            ),
+            )
           )
+          TextButton(enabled = !busy, onClick = { showDetails = !showDetails }) {
+            Text(if (showDetails) t("收起详情") else t("详情"), fontSize = 12.sp)
+          }
         }
+
+        // ── 折叠详情:现状、请求拆分、选模型与估价、备份列表 ──
+        if (showDetails) {
+          val status = current?.status
+          if (status != null) {
+            Section(t("现状"))
+            Note(
+              t(
+                "对话 {0} 轮;记忆覆盖到第 {1} 轮(落后 {2} 轮);现有微总结 {3} 条、大总结 {4} 条;" +
+                  "检测到脏大总结 {5} 条。",
+                status.rounds, status.covered, status.behind, status.micros, status.nodes, status.dirtyNodes,
+              ),
+            )
+          }
+
+          if (plan != null) {
+            Section(t("这次要做的事"))
+            Note(
+              t(
+                "全量重建第 1-{0} 轮:微总结 {1} 次请求(每 {2} 轮一条)+ 大总结 {3} 次请求" +
+                  "(每 {4} 条微总结一条),共 {5} 次。",
+                plan.totalRounds, plan.batches.size, MemoryPipeline.MICRO_EVERY_ROUNDS,
+                plan.nodes.size, MemoryPipeline.MICRO_PER_NODE, plan.calls,
+              ),
+            )
+            Note(
+              t(
+                "输入约 {0} token(估算,不含协议开销),输出上限 {1} token;" +
+                  "超长原文按轮截断,与实时总结同一口径。",
+                plan.inputTokens, plan.outputTokens,
+              ),
+            )
+
+            Section(t("选模型与估价(输入按未命中缓存、输出按上限算)"))
+            keys.forEach { item ->
+              val cost = MemoryRepair.estimateCost(priceConfig, item.model, plan)
+              TextButton(onClick = { selected = item.id; result = null }, enabled = !busy) {
+                Text(
+                  (if (selected == item.id) "✓ " else "") +
+                    "${item.name} · ${item.model} · " + t("约 {0}", UsageFmt.money(cost, priceConfig)),
+                  fontSize = 12.sp,
+                )
+              }
+            }
+            if (keys.isEmpty()) Note(t("还没有配置 API KEY,先去「我 → API KEY 管理」加一条。"))
+
+            Section(t("代价与边界"))
+            Note(
+              t(
+                "重建成功后会替换这个角色现有的全部微总结与大总结;滚动状态(好感 / 生命 / 饥饿 / 时间 / 地点)保持不变。" +
+                  "重建前自动把现有记忆备份成文件(保留最近 {0} 份);中途任何一步失败都会中止,库里的记忆原样保留。",
+                MemoryRepair.MAX_BACKUPS,
+              ),
+            )
+          }
+
+          val backups = current?.backups.orEmpty()
+          if (backups.isNotEmpty()) {
+            Section(t("备份(可恢复)"))
+            backups.forEach { row ->
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  backupLabel(row),
+                  Modifier.weight(1f),
+                  fontSize = 11.sp,
+                  color = AppTheme.colors.textSecondary,
+                )
+                TextButton(
+                  enabled = !busy && row.backup != null,
+                  onClick = { pendingRestore = row },
+                ) {
+                  Text(t("恢复"), fontSize = 12.sp)
+                }
+              }
+            }
+          }
+        }
+
+        // ── 修复报告(U3):状态 / 正文 / 重试,以及两档设置 ──
+        Section(t("修复报告"))
+        val report = reportState
+        when {
+          report == null || !report.active ->
+            Note(t("修复完成后可以生成一份报告,用大白话说明整理前后的记忆变了哪里。"))
+
+          report.status == MemoryRepairReport.Status.PENDING ->
+            Note(t("待处理:整理后的记忆已经保存,报告还没生成。"))
+
+          report.status == MemoryRepairReport.Status.GENERATING ->
+            Note(t("正在生成报告..."))
+
+          report.status == MemoryRepairReport.Status.FAILED ->
+            Note(t("生成失败:{0};记忆不受影响,可以单独重试。", reportErrorText(report)))
+
+          report.status == MemoryRepairReport.Status.DONE ->
+            Note(report.text.ifBlank { t("无需调整") })
+        }
+        if (report != null && MemoryRepairReport.Status.canGenerate(report.status)) {
+          TextButton(enabled = !busy && keys.isNotEmpty(), onClick = { generateReport() }) {
+            Text(if (report.status == MemoryRepairReport.Status.FAILED) t("重试") else t("生成报告"), fontSize = 12.sp)
+          }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(t("报告档位:"), fontSize = 12.sp, color = AppTheme.colors.textSecondary)
+          TextButton(
+            enabled = !busy,
+            onClick = {
+              MemoryRepairReportSetting.set(context, MemoryRepairReportSetting.ASK)
+              reportMode = MemoryRepairReportSetting.ASK
+            },
+          ) { Text((if (reportMode == MemoryRepairReportSetting.ASK) "✓ " else "") + t("每次询问"), fontSize = 12.sp) }
+          TextButton(
+            enabled = !busy,
+            onClick = {
+              MemoryRepairReportSetting.set(context, MemoryRepairReportSetting.ALWAYS)
+              reportMode = MemoryRepairReportSetting.ALWAYS
+            },
+          ) { Text((if (reportMode == MemoryRepairReportSetting.ALWAYS) "✓ " else "") + t("总是生成"), fontSize = 12.sp) }
+        }
+        Note(t("每次询问:修复前问一次;总是生成:修复成功后直接生成一份报告(多一次模型请求,计入上面的预计费用)。"))
 
         if (busy) {
           FakeProgressBar(bar)
@@ -270,24 +511,10 @@ internal fun MemoryRepairSheet(
         progress?.let { Note(it) }
         result?.let { Note(it) }
 
-        val backups = current?.backups.orEmpty()
-        if (backups.isNotEmpty()) {
-          Section(t("备份(可恢复)"))
-          backups.forEach { row ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-              Text(
-                backupLabel(row),
-                Modifier.weight(1f),
-                fontSize = 11.sp,
-                color = AppTheme.colors.textSecondary,
-              )
-              TextButton(
-                enabled = !busy && row.backup != null,
-                onClick = { pendingRestore = row },
-              ) {
-                Text(t("恢复"), fontSize = 12.sp)
-              }
-            }
+        // 加载动画:两个等大蓝色波浪圆环,放在弹窗内容右下角(不新增全屏层)
+        if (busy) {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            WaveRings()
           }
         }
       }
@@ -296,57 +523,54 @@ internal fun MemoryRepairSheet(
       TextButton(
         enabled = ready,
         onClick = {
-          val chosen = key ?: return@TextButton
-          val currentPlan = plan ?: return@TextButton
-          busy = true
-          rebuilding = true
-          result = null
-          progress = t("正在备份现有记忆...")
-          scope.launch {
-            try {
-              val outcome = MemoryRepair.rebuild(
-                context = context,
-                friendId = friendId,
-                apiKey = chosen,
-                plan = currentPlan,
-                messageCount = { chatCount(context, friendId) },
-                onProgress = { p ->
-                  val stage = when (p.stage) {
-                    MemoryRepair.Progress.Stage.Micro ->
-                      t("微总结 第 {0}-{1} 轮", p.fromRound, p.toRound)
-
-                    MemoryRepair.Progress.Stage.Node ->
-                      t("大总结 第 {0}-{1} 轮", p.fromRound, p.toRound)
-                  }
-                  scope.launch { progress = t("{0}({1}/{2})", stage, p.done, p.total) }
-                },
-              )
-              result = when (outcome) {
-                is MemoryRepair.Outcome.Ok ->
-                  t(
-                    "已重建 {0} 条微总结 + {1} 条大总结(调用 {2} 次,用量 {3} + {4} token)。备份:{5}",
-                    outcome.micros, outcome.nodes, outcome.calls,
-                    outcome.promptTokens, outcome.completionTokens, outcome.backup.name,
-                  )
-
-                is MemoryRepair.Outcome.Fail -> failText(outcome)
-              }
-              if (outcome is MemoryRepair.Outcome.Ok) onChanged()
-              tick++
-            } catch (cancelled: CancellationException) {
-              throw cancelled
-            } catch (e: Exception) {
-              result = t("重建失败:{0}", e.message ?: t("未知错误"))
-            } finally {
-              progress = null
-              busy = false
-            }
+          // 档位「每次询问」:先弹三选一(拒绝 / 仅一次 / 总是);「总是生成」直接带报告开始
+          if (MemoryRepairReportSetting.mode == MemoryRepairReportSetting.ALWAYS) {
+            beginRebuild(withReport = true)
+          } else {
+            askReport = true
           }
         },
       ) { Text(if (busy) t("重建中...") else t("备份并重建")) }
     },
     dismissButton = { TextButton(onClick = onClose, enabled = !busy) { Text(t("关闭")) } },
   )
+
+  // 三选一:报告会额外产生一次模型请求。未选择(点遮罩 / 返回)就什么都不做 —— 下次进来还会再弹。
+  if (askReport) {
+    val askCost = if (key != null) {
+      MemoryRepairReport.estimateCost(priceConfig, key.model, current?.reportInputTokens ?: 0)
+    } else 0.0
+    AlertDialog(
+      onDismissRequest = { askReport = false },
+      title = { Text(t("要生成修复报告吗")) },
+      text = {
+        Column(Modifier.fillMaxWidth()) {
+          Note(
+            t(
+              "报告会用这次的 API KEY 与同一个模型,对整理前后的记忆做一次对比说明;" +
+                "它只读整理前后的快照,不会改动记忆库。"
+            )
+          )
+          Note(t("报告会额外产生一次模型请求,预计费用约 {0}。", UsageFmt.money(askCost, priceConfig)))
+        }
+      },
+      confirmButton = {
+        Row {
+          TextButton(onClick = { askReport = false; beginRebuild(withReport = false) }) { Text(t("拒绝")) }
+          TextButton(onClick = { askReport = false; beginRebuild(withReport = true) }) { Text(t("仅一次")) }
+          TextButton(
+            onClick = {
+              MemoryRepairReportSetting.set(context, MemoryRepairReportSetting.ALWAYS)
+              reportMode = MemoryRepairReportSetting.ALWAYS
+              askReport = false
+              beginRebuild(withReport = true)
+            },
+          ) { Text(t("总是")) }
+        }
+      },
+      dismissButton = {},
+    )
+  }
 
   // 二次确认:恢复会覆盖当前记忆(上面 restore 里会先给当前记忆存一份备份,但要先说清楚)
   val restoreTarget = pendingRestore
@@ -379,6 +603,61 @@ internal fun MemoryRepairSheet(
       dismissButton = { TextButton(onClick = { pendingRestore = null }, enabled = !busy) { Text(t("取消")) } },
     )
   }
+}
+
+/**
+ * 加载动画(U3-3):两个**等大**的蓝色波浪圆环,同速转动、初始相位差 180°。
+ *
+ * 动画状态只活在 Canvas 内部([rememberInfiniteTransition] 的读数只在绘制阶段用)——
+ * 不会把整页拖着每帧重组。尺寸 64dp(在 56~72dp 的约定区间里),没有新增全屏层。
+ */
+@Composable
+private fun WaveRings(modifier: Modifier = Modifier) {
+  val blue = AppTheme.colors.iconCurrent
+  val transition = rememberInfiniteTransition(label = "wave-rings")
+  val phase by transition.animateFloat(
+    initialValue = 0f,
+    targetValue = (2 * PI).toFloat(),
+    animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
+    label = "wave-phase",
+  )
+  Canvas(modifier.size(64.dp)) {
+    val strokeWidth = 3.dp.toPx()
+    val center = Offset(size.width / 2f, size.height / 2f)
+    val radius = size.minDimension / 2f - strokeWidth
+    val amplitude = radius * 0.14f
+    val style = Stroke(width = strokeWidth)
+    drawPath(waveRing(center, radius, amplitude, phase), color = blue, style = style)
+    // 第二个环:同样大小、同样速度,只是相位差半个周期
+    drawPath(waveRing(center, radius, amplitude, phase + PI.toFloat()), color = blue, style = style)
+  }
+}
+
+/** 一条闭合的波浪圆环路径:半径沿圆周做正弦起伏。 */
+private fun waveRing(center: Offset, radius: Float, amplitude: Float, phase: Float): Path {
+  val path = Path()
+  val waves = 5
+  val steps = 180
+  for (i in 0..steps) {
+    val t = (i.toFloat() / steps) * (2 * PI).toFloat()
+    val r = radius - amplitude + amplitude * sin(waves * t + phase)
+    val x = center.x + r * cos(t)
+    val y = center.y + r * sin(t)
+    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+  }
+  path.close()
+  return path
+}
+
+/** 报告失败的那句原因:失败码在数据层,句子在这里按当前语言拼。 */
+private fun reportErrorText(state: MemoryRepairReport.State): String = when (state.error) {
+  MemoryRepairReport.ERR_SNAPSHOT -> t("整理前后的快照读不出来")
+  "empty" -> t("没有可用的快照内容")
+  "invalidkey" -> t("API KEY、模型名或接口地址无效")
+  "insecure" -> t("仅支持 HTTPS,以保护 API KEY 和聊天记录不被明文泄露")
+  "incomplete" -> t("模型返回不完整或为空,已作废")
+  "transport" -> state.errorDetail.ifBlank { t("未知错误") }
+  else -> t("未知错误")
 }
 
 /**

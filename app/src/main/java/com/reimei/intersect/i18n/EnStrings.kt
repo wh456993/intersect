@@ -56,6 +56,44 @@ internal object EnStrings {
       "The base time is the starting point set by the program. Editing it only changes the current " +
       "moment; earlier time records are left alone. Clearing the field goes back to the factory " +
       "default of 2026.1.1 8:00.",
+    // ---- 时间管理器(附录 A:现实 / 架空双模式,按年 / 月 / 日 / 时 / 分分字段填) ----
+    "现实" to "Real",
+    "架空" to "Fictional",
+    "纪年名" to "Era name",
+    "年" to "Year",
+    "月" to "Month",
+    "日" to "Day",
+    "时" to "Hour",
+    "分" to "Minute",
+    "将保存为" to "Will be saved as",
+    "现实:公元纪年,按 公元 年 / 月 / 日 / 时 / 分 填写" to
+      "Real: AD calendar, filled in as AD year / month / day / hour / minute",
+    "架空:填纪年名与 年 / 月 / 日 / 时 / 分" to
+      "Fictional: fill in an era name plus year / month / day / hour / minute",
+    "自由文本,最多 10 个字;不含数字,不含「公元前」「公元后」" to
+      "Free text, at most 10 characters; no digits and no BC or AD words inside the name",
+    "负数 = 公元前,如 -200;正数可写 +500 或 500" to
+      "Negative = BC, e.g. -200; a positive year may be written +500 or 500",
+    "负数 = 该纪年之前,如 -200;正数可写 +500 或 500" to
+      "Negative = before that era, e.g. -200; a positive year may be written +500 or 500",
+    "纪年名必须填" to "Era name is required",
+    "纪年名最多 10 个字" to "Era name may be at most 10 characters",
+    "纪年名不能含数字" to "Era name may not contain digits",
+    "纪年名不能含「公元前」或「公元后」" to "Era name may not contain the words for BC or AD",
+    "年份要填 -9999 到 9999 的整数,可带正负号" to
+      "Year must be an integer from -9999 to 9999, optionally signed",
+    "月份要填 1 到 12 的整数" to "Month must be an integer from 1 to 12",
+    "这一天在这个月里不存在" to "That day does not exist in this month",
+    "小时要填 0 到 23 的整数" to "Hour must be an integer from 0 to 23",
+    "分钟要填 0 到 59 的整数" to "Minute must be an integer from 0 to 59",
+    "基准时间是程序设定的开局时刻;改它只改当前的时刻,以前的时间记录不会被动。现实用公元纪年,架空用自定义纪年;负数年份表示在那之前。" to
+      "The base time is the starting point set by the program. Editing it only changes the current " +
+      "moment; earlier time records are left alone. Real mode uses the AD calendar, fictional mode " +
+      "uses a custom era, and a negative year means before it.",
+    // ---- 默认导出路径授权引导(附录 B) ----
+    "需要文件访问权限" to "File access permission needed",
+    "导出会写到 Download/intersect。请先授予「所有文件访问权限」,回来后再导出一次。" to
+      "The export is written to Download/intersect. Please grant All-files access first, then export again.",
     "输出" to "Output",
     "请求失败(原因未知)" to "Request failed (reason unknown)",
     "角色信息" to "Character info",
@@ -68,6 +106,13 @@ internal object EnStrings {
     "主题" to "Theme",
     "权限" to "Permissions",
     "文件默认路径" to "Default file path",
+    // ---- 调整界面(界面缩放二级页:示例聊天窗口 + 档位滑块) ----
+    "调整界面" to "Interface size",
+    "界面缩放" to "Interface scale",
+    "今天的天气真不错,要不要一起出去走走?" to
+      "Nice weather today — want to go for a walk together?",
+    "好啊,等我把手上的事做完。" to "Sure, just let me finish what I'm doing.",
+    "那我先去楼下等你。" to "Then I'll wait for you downstairs.",
     // ---- 文件默认路径页(导出直接写入该目录,不弹选择器) ----
     "还没拿到「所有文件访问权限」,现在可能浏览不到全部文件夹。" to
       "All-files access is not granted yet, so some folders may not be browsable.",
@@ -75,6 +120,7 @@ internal object EnStrings {
     "当前路径" to "Current path",
     "默认" to "Default",
     "Download(默认)" to "Download (default)",
+    "intersect(默认)" to "intersect (default)",
     "没有可写的文件夹" to "No writable folder",
     "选择文件夹" to "Choose a folder",
     "手动输入路径" to "Enter a path",
@@ -82,6 +128,12 @@ internal object EnStrings {
     "已保存到这个文件夹" to "Saved to this folder",
     "已清除设定,导出会直接写进 Download" to
       "Cleared; exports now go straight to Download",
+    "已清除设定,导出会直接写进 Download/intersect" to
+      "Cleared; exports now go straight to Download/intersect",
+    "文件访问授权" to "File access permission",
+    "已授权" to "Granted",
+    "未授权" to "Not granted",
+    "还没有文件访问权限,请先授权" to "File access is not granted yet; please grant it first",
     "这个路径用不了" to "This path cannot be used",
     "上一级" to "Up one level",
     "读取中..." to "Reading...",
@@ -314,7 +366,7 @@ internal object EnStrings {
     "撤销后应用会立即退出,不会删除你的角色、聊天记录或 API KEY。下次打开需要重新阅读并同意本协议才能进入。" to
       "The app will close right away. Your characters, chats and API KEYs are kept; next time you open the app you must read and accept this agreement again",
     "撤销并退出" to "Revoke and exit",
-    "小先" to "Xiaoxian",
+    "用户9527" to "User9527",
     "平行宇宙没有交点......" to "Parallel universes never intersect...",
     "没有可写的目录" to "No writable directory",
 
@@ -381,7 +433,6 @@ internal object EnStrings {
     "恢复失败" to "Restore failed",
     "恢复方式" to "Restore mode",
     "正在恢复..." to "Restoring...",
-    "恢复" to "Restore",
     "已删除" to "Deleted",
     "导出时由你选择保存位置,文件是可直接打开的 .json。" to
       "You choose where to save it; the file is a .json you can open directly.",
@@ -408,6 +459,40 @@ internal object EnStrings {
     "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换;你自己的头像、昵称、签名与在线状态也会换成备份里的" to
       "Replace: characters, chat history (including memory) and model settings on this device are replaced by the backup; " +
       "your own avatar, name, signature and status are replaced too",
+    "合并:保留本机全部数据,只补充备份里多出来的角色、消息与配置;你自己的头像、昵称、签名与在线状态会换成备份里的。覆盖模式也不会清空本机用量。本机调用流水或未计量事件非空时跳过用量恢复;仅前台采样非空时保留采样并恢复用量。备份缺少用量时保留本机数据" to
+      "Merge: keep local data and add extra characters, messages and settings from the backup; your avatar, name, signature and status are replaced by the backup. " +
+      "Even Replace mode does not clear local usage. Usage restoration is skipped if local call logs or unmetered events exist; if only foreground samples exist, those samples are kept and usage is restored. Local data is kept if the backup lacks usage.",
+    "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换;你自己的头像、昵称、签名与在线状态也会换成备份里的。覆盖模式也不会清空本机用量。本机调用流水或未计量事件非空时跳过用量恢复;仅前台采样非空时保留采样并恢复用量。备份缺少用量时保留本机数据" to
+      "Replace: local characters, chat history (including memory) and model settings are replaced by the backup; your avatar, name, signature and status are replaced too. " +
+      "Even Replace mode does not clear local usage. Usage restoration is skipped if local call logs or unmetered events exist; if only foreground samples exist, those samples are kept and usage is restored. Local data is kept if the backup lacks usage.",
+    "用量记录读取失败,此备份不包含用量记录" to "Could not read usage records; this backup does not contain them",
+    "用量记录未包含在备份中,已保留本机数据" to "Usage records are not included in the backup; local data was kept",
+    "用量库版本不兼容" to "Incompatible usage database version",
+    "用量记录字段数不匹配" to "Usage record field count does not match",
+    "用量字段编码必须是字符串" to "Usage field encoding must be a string",
+    "用量字段编码无效" to "Invalid usage field encoding",
+    "用量整数字段无效" to "Invalid usage integer field",
+    "用量浮点字段无效" to "Invalid usage floating-point field",
+    "用量二进制字段无效" to "Invalid usage binary field",
+    "未知用量字段类型" to "Unknown usage field type",
+    // P0 —— 调价倒计时
+    "新价格即将生效" to "A new price takes effect soon",
+    // P1 —— memory.db 备份与恢复
+    "记忆数据库未包含在备份中,已保留本机数据" to
+      "Memory database is not included in the backup; local data was kept",
+    "这不是记忆数据库快照" to "This is not a memory database snapshot",
+    "记忆数据库快照版本不兼容" to "Memory database snapshot version is incompatible",
+    "记忆记录字段数不匹配" to "Memory record field count does not match",
+    "记忆字段编码必须是字符串" to "Memory field encoding must be a string",
+    "记忆字段编码无效" to "Invalid memory field encoding",
+    "记忆整数字段无效" to "Invalid memory integer field",
+    "记忆浮点字段无效" to "Invalid memory floating-point field",
+    "记忆二进制字段无效" to "Invalid memory binary field",
+    "未知记忆字段类型" to "Unknown memory field type",
+    // P0 —— JSON 账单
+    "这不是账单文件" to "This is not a billing bill file",
+    "账单版本不兼容" to "Bill version is incompatible",
+    "账单缺少价格规则" to "The bill has no price rules",
     "备份与恢复所有模型设置,包括 API 密钥和参数" to
       "Back up and restore every model setting, including the API key and parameters",
     "合并:保留本机已有角色,补充备份里多出来的;同 id 的角色以备份为准" to
@@ -436,27 +521,10 @@ internal object EnStrings {
     "引导线索层" to "Clue layer",
     "长期记忆层" to "Long-term memory",
     "还没有引导线索" to "No clues yet",
-    "输入关键字" to "Type a keyword",
-    "搜索" to "Search",
-    "检索中" to "Searching",
-    "检索中..." to "Searching...",
-    "没有召回任何内容" to "Nothing was recalled",
-    "检索失败" to "Search failed",
-    "输入关键字试试" to "Try a keyword",
-    "聊天片段" to "Chat snippet",
-    "记忆总结" to "Memory summary",
+    "即将上线" to "Coming soon",
     "记忆设置" to "Memory settings",
     "通讯录里还没有角色:先添加角色再来调长度上限;提示词是全局的,现在就能改。" to
       "No characters yet: add one to change the length cap; the prompt is global and can be edited now.",
-    "未标注来源" to "Unlabeled source",
-    "检索整个本地索引(全部角色 + 控制台的聊天片段与记忆总结);向量路不可用时自动退化成纯字面召回。" to
-      "Searches the whole local index (chat snippets and memory summaries of every character and the console); " +
-        "when the vector path is unavailable it degrades to literal recall.",
-    "分词 → 向量化 → 三路融合,稍等。" to "Tokenize → embed → merge three paths; one moment.",
-    "比如某个物品名、地点或一句约定,看本地检索能召回哪些片段。" to
-      "Try an item name, a place or a promise to see which snippets local search recalls.",
-    "索引里的内容要跟关键字对得上;新聊的对话会在下次后台回填后才进索引。" to
-      "The indexed content has to match the keyword; new chats enter the index after the next background backfill.",
     "控制台" to "Console",
     "危险操作" to "Danger zone",
     "这里调的是记忆总结的行为(提示词 / 长度上限);记忆库页只展示总结出来的数据。" to
@@ -662,7 +730,6 @@ internal object EnStrings {
     "统计设置" to "Statistics settings",
     "总计币种" to "Total currency",
     "汇率设置" to "Exchange rate",
-    "默认" to "Default",
     "已手动设置" to "Set manually",
     "模型单价" to "Model prices",
     "每百万 token" to "Per million tokens",
@@ -729,7 +796,6 @@ internal object EnStrings {
     // ---- 阻塞式记忆总结(模块四)与世界状态(模块二) ----
     "【正在固化记忆,请稍候...】" to "[Solidifying memories, please wait...]",
     "记忆固化失败" to "Failed to solidify memories",
-    "重试" to "Retry",
     "强制跳过" to "Force skip",
     "重试会再请求一次总结;强制跳过会把这一段当作已总结,不再拦你。" to
       "Retry sends the summary request again; Force skip marks this range as summarized and stops blocking you.",
@@ -780,6 +846,448 @@ internal object EnStrings {
       "It only proposes state; official state is written only after program checks. " +
       "A failure or timeout never affects the main chat.",
     "没有可用的 API KEY 时不会运行。" to "It does not run when no API KEY is available.",
+    // ---- 消费统计(阶段 4 五 Tab:总览 / 角色卡 / API / 趋势 / 明细 / 设置) ----
+    "今日" to "Today",
+    "本周" to "This week",
+    "本月" to "This month",
+    "明细" to "Details",
+    "消费统计" to "Usage stats",
+    "全部用量概览" to "All usage overview",
+    "请求次数" to "Requests",
+    "金额口径" to "Amount rules",
+    "总 Token" to "Total tokens",
+    "估算费用" to "Estimated cost",
+    "估算费用:未估算" to "Estimated cost: not estimated",
+    "价格规则" to "Price rule",
+    "价格规则与预设" to "Price rules & presets",
+    "官方预设" to "Official presets",
+    "官方预设 · 我的规则" to "Official presets · My rules",
+    "低→高" to "Low → high",
+    "高→低" to "High → low",
+    "使用习惯" to "Usage habits",
+    "使用趋势" to "Usage trend",
+    "保存到本机" to "Save to this device",
+    "保存时按现价重算历史费用" to "Recompute historical cost at current prices when saving",
+    "前台采样时长" to "Foreground sampling time",
+    "加载更多" to "Load more",
+    "区间构成" to "Range composition",
+    "单价(旧口径兼容)" to "Unit price (legacy)",
+    "单点数据" to "Single data point",
+    "历史数据无价格信息" to "No price info for historical data",
+    "历史重算结果" to "Recompute results",
+    "原始合计" to "Original total",
+    "原始结算" to "Original charge",
+    "只有一天的数据,不画曲线" to "Only one day of data; no line is drawn",
+    "只有一格数据,不画曲线" to "Only one bucket of data; no line is drawn",
+    "只读" to "Read-only",
+    "可对比" to "Comparable",
+    "含当前范围" to "Includes current range",
+    "导出 JSON" to "Export JSON",
+    "差额" to "Difference",
+    "已估算" to "Estimated",
+    "已按周聚合" to "Aggregated by week",
+    "已计量" to "Metered",
+    "已重算" to "Recomputed",
+    "延迟" to "Latency",
+    "按 API 请求的 host 统计 · 点一行看它下面的配置" to "Grouped by request host · tap a row to see its configs",
+    "按原币种分开展示,不做汇率换算" to "Shown per original currency, no conversion",
+    "按日" to "Daily",
+    "推理" to "Reasoning",
+    "数据完整率" to "Data completeness",
+    "无 Token 数据" to "No token data",
+    "无价格规则" to "No price rule",
+    "无匹配价格规则" to "No matching price rule",
+    "无法计量" to "Cannot be metered",
+    "时区非法" to "Invalid time zone",
+    "服务商未返回 Usage" to "Provider returned no usage",
+    "未估算" to "Not estimated",
+    "未估算(有 token,没价格)" to "Not estimated (tokens but no price)",
+    "未知服务商" to "Unknown provider",
+    "未知角色(历史数据)" to "Unknown character (legacy data)",
+    "未知配置" to "Unknown config",
+    "未计量" to "Not metered",
+    "未计量 = 服务商没回 usage / 请求失败 / 已取消。它们没有 Token,不参与 Token 排序与合计" to "Not metered = the provider returned no usage / the request failed / it was cancelled. They have no tokens and stay out of token sorting and totals",
+    "未计量(连 token 都没有)" to "Not metered (no tokens at all)",
+    "未计量事件" to "Unmetered events",
+    "未记录" to "Not recorded",
+    "未返回 Usage" to "No usage returned",
+    "构成占比" to "Composition",
+    "模型与角色" to "Models & roles",
+    "模型排行" to "Model ranking",
+    "模型角色" to "Model role",
+    "模型角色分布" to "Model role breakdown",
+    "每周柱状" to "Weekly bars",
+    "每日柱状" to "Daily bars",
+    "每百万 token · 汇率" to "Per 1M tokens · FX",
+    "每百万 token 的参考价;新统计页按阶段 3 的价格规则算钱,不读这里的折算" to "Reference price per 1M tokens; the new stats page prices with the stage-3 rules and ignores this conversion",
+    "没有符合筛选的流水" to "No records match the filter",
+    "活跃天数" to "Active days",
+    "活跃记录(累计活跃天数)" to "Activity (cumulative active days)",
+    "流式" to "Streaming",
+    "消耗排行" to "Spending ranking",
+    "点一下图上的点可以看那一格的数值" to "Tap a point to see that bucket's value",
+    "仅显示已记录的模型 Token;未计量请求不计入" to "Only recorded model tokens are shown; unmetered requests are excluded",
+    "周数据仅包含选中范围内的日期" to "Weekly data includes only dates in the selected range",
+    "看全部时间" to "See all time",
+    "筛选明细" to "Filter records",
+    "累计活跃天数" to "Cumulative active days",
+    "统计只读本地流水与心跳表;改这里的任何设置都不会删改原始记录。" to "Stats only read the local request log and heartbeat tables; changing settings here never rewrites raw records.",
+    "缓存写入" to "Cache write",
+    "缓存命中" to "Cache hit",
+    "覆盖率" to "Coverage",
+    "角色卡用量" to "Character usage",
+    "计价状态" to "Pricing status",
+    "计算异常" to "Calculation error",
+    "计费时段" to "Billing period",
+    "计费本地时间" to "Billing local time",
+    "计量状态" to "Metering status",
+    "诊断" to "Diagnostic",
+    "该区间没有金额(未估算)" to "No amount in this range (not estimated)",
+    "请求总数" to "Total requests",
+    "请求数" to "Requests",
+    "请求明细" to "Request details",
+    "请求结果" to "Request result",
+    "读取失败" to "Failed to load",
+    "费用趋势" to "Cost trend",
+    "输入 / 输出构成" to "Input / output split",
+    "输入(未缓存)" to "Input (uncached)",
+    "返回服务商" to "Back to providers",
+    "返回配置" to "Back to configs",
+    "还没有重算过历史流水" to "No historical records recomputed yet",
+    "这个服务商下没有可归属的 API 配置" to "No API config belongs to this provider",
+    "这个配置下没有已计量的模型流水" to "No metered model records under this config",
+    "这段区间没有已估算的金额" to "No estimated amount in this range",
+    "这段时间没有 API 调用记录" to "No API calls in this period",
+    "这段时间没有可选项" to "No options in this period",
+    "这段时间没有按天的记录" to "No daily records in this period",
+    "这段时间没有未计量事件" to "No unmetered events in this period",
+    "这段时间没有流水" to "No records in this period",
+    "这段时间没有角色卡用量" to "No character usage in this period",
+    "这段时间没有记录" to "Nothing recorded in this period",
+    "连续天数" to "Streak",
+    "重算不修改原始结算结果" to "Recomputing never changes the original charge",
+    "重算也算不出来" to "Still cannot be computed",
+    "重算入口在阶段 4-B 的价格配置页提供" to "The recompute action arrives on the price page in stage 4-B",
+    "重算只写 recomputed_* 列,原始结算结果不变" to "Recompute only writes recomputed_* columns; the original charge stays",
+    "重算合计" to "Recomputed total",
+    "重算时间" to "Recomputed at",
+    "暂无趋势数据" to "No trend data yet",
+    "Token 消耗趋势" to "Token usage trend",
+    "Token 趋势" to "Token trend",
+    "API 配置" to "API config",
+    "API 配置分布" to "API config breakdown",
+    "· 金额按原始币种分行显示,不同币种不相加,不做汇率换算。\n· 未估算的请求没有金额,不显示 0.00(它们不是花了 0 元)。\n· 历史流水缺少币种时显示「未知」,不冒充任何一种货币。\n· 原始结算结果与「按现价重算」并存,重算不覆盖原始结算。" to "· Amounts are shown per original currency; different currencies are never added and never converted.\n· Unestimated requests have no amount and never show 0.00 (they did not cost zero).\n· Historical records without a currency show \"Unknown\" instead of posing as any currency.\n· The original charge and the recomputed price coexist; recomputing never overwrites the original charge.",
+    // ---- 消费统计(阶段 4):五 Tab 里那些一两个字的标签与按钮 ----
+    "总览" to "Overview",
+    "服务商" to "Provider",
+    "筛选" to "Filter",
+    "清除" to "Clear",
+    "清除筛选" to "Clear filter",
+    "应用" to "Apply",
+    "币种" to "Currency",
+    "是" to "Yes",
+    "否" to "No",
+    "按周" to "Weekly",
+    "成功" to "Success",
+    "未知" to "Unknown",
+    "未知模型" to "Unknown model",
+    "请求失败" to "Request failed",
+    "主模型" to "Main model",
+    "记忆" to "Memory",
+    "修复" to "Repair",
+    // 拼出来的短语:{0} 由调用点先翻好再填进来,英文语序才能自洽
+    "排序按 {0},不跨币种相加" to "Sorted by {0}; currencies are never added up",
+    "单币种金额({0})" to "single-currency amount ({0})",
+    "该币种金额未知" to "Amount in this currency is unknown",
+    "没有已估算金额,费用排行未知" to "No estimated amounts; cost ranking is unknown",
+    // ---- 消费统计(阶段 4-B:价格配置与历史结算管理) ----
+    "我的规则" to "My rules",
+    "历史结算" to "Settlements",
+    "官方价格预设" to "Official price presets",
+    "我的价格规则" to "My price rules",
+    "预设是只读参考:必须「应用」或「复制」后才会参与计价。官方更新不会覆盖你改过的规则。" to
+      "Presets are read-only references: they only price requests after you apply or copy one. An official update never overwrites a rule you edited.",
+    "没有可用的官方预设" to "No official presets available",
+    "本地预设文件为空:不编造价格。你仍然可以在「我的规则」里手写单价。" to
+      "The local preset file is empty, so no prices are invented. You can still type your own rates under My rules.",
+    "未提供出处" to "No source given",
+    "核实日期" to "Verified on",
+    "未标注" to "Not stated",
+    "生效日期" to "Effective from",
+    "官方未公布" to "Not published",
+    "计价" to "Priced",
+    "默认档" to "Default tier",
+    "时段" to "Windows",
+    "与本地配置的差异:" to "Differences from the local config:",
+    "未应用" to "Not applied",
+    "已应用" to "Applied",
+    "有新版本" to "Update available",
+    "已被你修改" to "Edited by you",
+    "已是最新" to "Up to date",
+    "被改过" to "Edited",
+    "复制为我的规则" to "Copy as my rule",
+    "修改" to "Edit",
+    "没有规则 = 没有价格 = 未估算(不是 0 元)。停用的规则不参与匹配,数据会保留。" to
+      "No rule means no price, which means not estimated (never 0). A disabled rule is skipped when matching, and its data is kept.",
+    "新增规则" to "Add rule",
+    "规则冲突" to "Rule conflicts",
+    "冲突的规则在同一时刻抢同一次请求:这些请求会被标成「规则冲突」而未估算,不会随便挑一条算。" to
+      "Conflicting rules claim the same request at the same moment; those requests are marked as a rule conflict and left unestimated instead of picking one at random.",
+    "还没有价格规则" to "No price rules yet",
+    "可以先在上面「官方预设」里应用一份,也可以新增一条自己的规则。" to
+      "Apply one of the official presets above, or add a rule of your own.",
+    "任意服务商" to "Any provider",
+    "任意配置" to "Any config",
+    "类型" to "Type",
+    "单价" to "Rates",
+    "生效期" to "Effective period",
+    "档位" to "Tier",
+    "节假日" to "Holiday",
+    "你改过这条规则:官方预设更新不会覆盖它。" to
+      "You edited this rule, so an official preset update will not overwrite it.",
+    "编辑" to "Edit",
+    "现价重算" to "Recomputed at current prices",
+    "未估算(重算也算不出来)" to "Not estimated (recompute cannot price it either)",
+    "原始状态" to "Original status",
+    "原因" to "Reason",
+    "收起价格快照" to "Hide the price snapshot",
+    "查看价格快照" to "Show the price snapshot",
+    "金额按原始币种分行,不同币种不相加、不换算。重算只写 recomputed_* 列。" to
+      "Amounts are listed per original currency; currencies are never added or converted. Recompute only writes the recomputed_* columns.",
+    "这个范围里没有可显示的结算金额" to "No settlement amounts to show in this range",
+    "重算中..." to "Recomputing...",
+    "按现价重算" to "Recompute at current prices",
+    "清除重算结果" to "Clear recompute results",
+    "重算记录" to "Recompute log",
+    "这个区间没有历史结算" to "No settlements in this range",
+    "这个筛选条件下没有记录" to "No records match this filter",
+    "换一个时间区间或筛选条件试试。" to "Try another time range or filter.",
+    "原始结算与重算结果并排显示:重算只写 recomputed_* 列,cost / 原始金额 / 价格快照都不会变。" to
+      "The original charge and the recomputed price are shown side by side: recompute only writes recomputed_* columns, so cost, original amounts and price snapshots stay unchanged.",
+    "当前没有任何价格规则:重算只会把记录标成「未估算」,不会写 0 元。" to
+      "There is no price rule at all, so recomputing only marks records as not estimated and never writes 0.",
+    "未重算" to "Not recomputed",
+    // 规则编辑器
+    "新增价格规则" to "Add a price rule",
+    "编辑价格规则" to "Edit the price rule",
+    "没有匹配到任何规则的请求会显示「未估算」,不会按 0 元记账。" to
+      "Requests that match no rule show as not estimated instead of being charged 0.",
+    "保存前会先给你看改了什么;历史结算按当时的快照保留,不会被改动。" to
+      "You will see exactly what changed before saving; historical settlements keep their snapshots and are never modified.",
+    "启用这条规则" to "Enable this rule",
+    "正在参与计价" to "Currently used for pricing",
+    "停用后不参与匹配,数据保留" to "Disabled: skipped when matching, data kept",
+    "匹配范围" to "Match scope",
+    "留空 = 不限定;三者都留空且模型为 * 就是兜底规则。" to
+      "Empty means unrestricted; leaving all three empty with model * makes it the fallback rule.",
+    "服务商 id" to "Provider id",
+    "留空 = 任意服务商" to "Empty = any provider",
+    "API 配置 id" to "API config id",
+    "留空 = 任意配置" to "Empty = any config",
+    "如 deepseek-chat 或 *" to "e.g. deepseek-chat or *",
+    "任意角色" to "Any role",
+    "计价单位" to "Pricing unit",
+    "金额一律按原币种保存,不做隐式换汇。" to
+      "Amounts are stored in their original currency; no implicit conversion is ever applied.",
+    "计价单位 token" to "Unit tokens",
+    "默认档单价(没被任何时段 / 节假日命中时用它)" to
+      "Default tier rates (used when no window or holiday matches)",
+    "规则类型" to "Rule type",
+    "只影响展示与默认档位的含义,计价引擎按档位实际覆盖时刻判断。" to
+      "Only affects labelling and what the default tier means; the engine prices by which tier actually covers the moment.",
+    "时区" to "Time zone",
+    "时区非法时这笔不会估算(不退回 GMT 编一个时间)。" to
+      "An invalid time zone leaves the request unestimated instead of falling back to GMT and inventing a time.",
+    "IANA 时区" to "IANA time zone",
+    "峰谷 / 高级时段" to "Peak / off-peak windows",
+    "按星期 + 起止时间切档;结束时刻早于开始时刻即为跨午夜(显示为「次日」)。空集 = 每天。" to
+      "Tiers switch by weekday plus start/end time; an end earlier than the start means it wraps midnight (shown as next day). No weekday selected = every day.",
+    "还没有时段:全天用默认档单价。" to "No windows yet: the default tier prices the whole day.",
+    "档位名称" to "Tier name",
+    "如 高峰" to "e.g. Peak",
+    "适用星期(不选 = 每天)" to "Weekdays (none = every day)",
+    "开始 HH:mm" to "Start HH:mm",
+    "结束 HH:mm" to "End HH:mm",
+    "结束时刻必须晚于开始;跨午夜请让结束时刻小于开始时刻。" to
+      "The end must be later than the start; to wrap midnight, make the end earlier than the start.",
+    "新增时段" to "Add a window",
+    "节假日窗口" to "Holiday windows",
+    "日期为闭区间,必须真实存在(yyyy-MM-dd);区间内全天用这段单价。" to
+      "Dates are inclusive and must exist (yyyy-MM-dd); the whole span uses these rates.",
+    "没有节假日窗口。" to "No holiday windows.",
+    "如 春节" to "e.g. Spring Festival",
+    "开始日期" to "Start date",
+    "结束日期(含)" to "End date (inclusive)",
+    "新增节假日窗口" to "Add a holiday window",
+    "两侧留空 = 一直有效;日期含当天,按规则的时区换算。" to
+      "Empty on both sides means always valid; dates include the day itself and use the rule's time zone.",
+    "留空 = 最早" to "Empty = from the start",
+    "留空 = 长期" to "Empty = indefinitely",
+    "备注" to "Note",
+    "给未来的自己一句话" to "One line for your future self",
+    "下一步" to "Next",
+    "确认价格变更" to "Confirm the price change",
+    "这些改动会立刻影响之后的新请求;历史结算按原快照保留,需要重算才会变。" to
+      "These changes affect new requests immediately; historical settlements keep their snapshots and only change if you recompute.",
+    "确认保存" to "Save",
+    "重算预览" to "Recompute preview",
+    "重算结果" to "Recompute result",
+    "扫描" to "Scanned",
+    "可估算" to "Priceable",
+    "实际写入" to "Written",
+    "未估算原因" to "Why rows were not estimated",
+    "这个区间没有可重算的流水。" to "No records to recompute in this range.",
+    "重算结果已在「历史结算」里与原结算并排显示;不想要可以随时清除。" to
+      "The recompute result now sits next to the original charge under Settlements; you can clear it any time.",
+    "预览只计算、不写库:这一步之后数据没有任何变化。" to
+      "The preview only computes and writes nothing: no data has changed at this point.",
+    "最近的重算记录" to "Recent recompute runs",
+    "执行重算" to "Run the recompute",
+    "清除后这些记录只显示原始结算金额,想再看得重新重算一次。" to
+      "After clearing, these records show only the original charge; you would need to recompute to see it again.",
+    "确认清除" to "Clear",
+    "只保存在本机(最近 20 次),不建表、不加迁移。" to
+      "Stored on this device only (last 20 runs); no table and no migration.",
+    "还没有重算过。" to "Nothing has been recomputed yet.",
+    "规则分布:" to "Rule breakdown: ",
+    // ---- 消费统计(阶段 4-B):规则编辑器的字段名、校验文案与操作结果 ----
+    "输入价" to "Input price",
+    "缓存命中价" to "Cache-hit price",
+    "缓存未命中价" to "Cache-miss price",
+    "输出价" to "Output price",
+    "失效日期" to "End date",
+    "空=输入价" to "Empty = input price",
+    "如 2" to "e.g. 2",
+    "如 8" to "e.g. 8",
+    "启用" to "Enabled",
+    "已启用" to "Enabled",
+    "已停用" to "Disabled",
+    "每天" to "Every day",
+    "最早" to "the beginning",
+    "长期" to "no end",
+    "周一" to "Mon",
+    "周二" to "Tue",
+    "周三" to "Wed",
+    "周四" to "Thu",
+    "周五" to "Fri",
+    "周六" to "Sat",
+    "周日" to "Sun",
+    // 规则类型的枚举名(编辑器的类型 chip 与结算快照都用它)
+    "固定价格" to "Flat price",
+    "时段价格" to "Time-of-day price",
+    "多档价格" to "Tiered price",
+    "缓存差异价格" to "Cache-tiered price",
+    // 规则来源的枚举名
+    "官方预设(已应用)" to "Official preset (adopted)",
+    "用户配置" to "User config",
+    "内置参考价" to "Built-in reference price",
+    // 官方预设里的档位名与说明(数据在 assets/price_presets.json,文案仍要能翻)
+    "高峰时段(上午)" to "Peak hours (morning)",
+    "高峰时段(下午)" to "Peak hours (afternoon)",
+    "空闲时段价 = 高峰时段价的一半。高峰时段为北京时间周一至周五 09:00-12:00、14:00-18:00(不含中国法定节假日);" +
+      "其余时段(含周末与法定节假日全天)为空闲价。法定节假日每年由国务院公告,软件不自行推断 —— " +
+      "需要用节假日价请在规则里手配节假日窗口。" to
+      "The off-peak rate is half the peak rate. Peak hours are 09:00-12:00 and 14:00-18:00 Beijing time, " +
+      "Monday to Friday (Chinese public holidays excluded); every other time (weekends and holidays included) " +
+      "is charged at the off-peak rate. Public holidays are announced by the State Council each year and this " +
+      "app never guesses them; add a holiday window to the rule if you want holiday pricing.",
+    // 校验文案
+    "「输入价」不能为空" to "The input price is required",
+    "「输出价」不能为空" to "The output price is required",
+    "计价币种不能为空" to "The currency is required",
+    "计价单位必须是大于 0 的整数" to "Unit tokens must be a positive integer",
+    "规则 id 不能为空" to "The rule id is required",
+    "生效日期必须是 yyyy-MM-dd" to "The effective date must be yyyy-MM-dd",
+    "失效日期必须是 yyyy-MM-dd" to "The end date must be yyyy-MM-dd",
+    "生效日期必须早于失效日期" to "The effective date must be earlier than the end date",
+    "规则为停用状态,不会参与计价" to "The rule is disabled, so it prices nothing",
+    // 价格页的操作结果提示
+    "你改过这条规则,官方更新不会覆盖它" to "You edited this rule, so an official update will not overwrite it",
+    "已恢复官方默认价" to "Restored the official default price",
+    "这条预设没有可恢复的官方规则" to "This preset has no official rule to restore",
+    "这条预设还没有应用,先「应用」或「复制」再改" to
+      "This preset is not applied yet; apply or copy it before editing",
+    "已启用规则" to "Rule enabled",
+    "已停用规则" to "Rule disabled",
+    "已删除规则" to "Rule deleted",
+    "规则已保存" to "Rule saved",
+    "规则未变化" to "Rule unchanged",
+    "规则已保存;历史结算按原快照保留,可用「历史结算」重算" to
+      "Rule saved; historical settlements keep their snapshots and can be recomputed from Settlements",
+    // 价格页的说明与结算细节
+    "固定价格 · 全天同一档" to "Flat price · one tier all day",
+    "币种不同,不比较" to "Different currencies, not compared",
+    "这笔没有价格快照(历史数据)" to "No price snapshot (historical record)",
+    "重算没有跑完(数据库读写失败)。原始数据未改动。" to
+      "The recompute did not finish (database read/write failed). Nothing was modified.",
+    "只写 recomputed_* 五列:原始金额、cost、价格快照都不会被改动。" to
+      "Only the five recomputed_* columns are written: original amounts, cost and price snapshots are never touched.",
+    "其它时间区间的重算结果不受影响。" to "Recompute results in other time ranges are unaffected.",
+    "清除后这些记录只显示原始结算金额,想再看得重新重算一次。其它时间区间的重算结果不受影响。" to
+      "After clearing, these records show only the original charge; you would need to recompute to see it again. " +
+      "Recompute results in other time ranges are unaffected.",
+    "估算费用:{0}" to "Estimated cost: {0}",
+    // 生效期两端都留空时的一句话
+    "一直有效" to "Always valid",
+    // 结算行 / 规则行里单独出现的标签(与带变量的规则并存:整句先查这里,查不到再走规则表)
+    "来源" to "Source",
+    "缓存未命中" to "Cache miss",
+    // 写操作提示的兜底文案(写库成功但没给具体结果时用)
+    "已复制为我的规则" to "Copied as your rule",
+    "已复制为停用的规则;请调整范围或停用冲突规则后再启用" to "Copied as a disabled rule; adjust its scope or disable conflicting rules before enabling it.",
+    "已清除重算结果" to "Recompute results cleared",
+    // 预设没写生效日期时的兜底(与「官方未公布」不是同一句,来源行里用它)
+    "未公布" to "Not published",
+    // 统计范围的四档预设:「近 N 天」的 N 是固定几档,整句登记就能被内层 inner() 查到
+    "近 7 天" to "Last 7 days",
+    "近 30 天" to "Last 30 days",
+    "近 90 天" to "Last 90 days",
+    // ---- 记忆修复:确认页四项(P0-U3) ----
+    "本次修复" to "This repair",
+    "范围:全量重建第 1-{0} 轮" to "Scope: rebuild rounds 1-{0} from scratch",
+    "预计请求次数:{0} 次" to "Estimated requests: {0}",
+    "预计请求次数:{0} 次(含报告 1 次)" to "Estimated requests: {0} (including 1 for the report)",
+    "预计费用约 {0}(输入按未命中缓存、输出按上限算)" to
+      "Estimated cost: about {0} (input uncached, output at max)",
+    "替换风险:成功后这个角色现有的全部微总结与大总结会被替换;滚动状态(好感 / 生命 / 饥饿 / 时间 / 地点)保持不变。重建前自动把现有记忆备份成文件(保留最近 {0} 份);中途任何一步失败都会中止,库里的记忆原样保留。" to
+      "Replacement risk: this character's micro and node summaries will be replaced; the rolling state (affinity / health / hunger / time / place) stays unchanged. Existing memories are backed up first (last {0} kept); any failure aborts and the library stays as it was.",
+    "详情" to "Details",
+    "收起详情" to "Hide details",
+    // ---- 记忆修复报告(P0-U3) ----
+    "修复报告" to "Repair report",
+    "修复完成后可以生成一份报告,用大白话说明整理前后的记忆变了哪里。" to
+      "After a repair you can generate a plain-language report on what changed in the memories.",
+    "待处理:整理后的记忆已经保存,报告还没生成。" to
+      "Pending: the repaired memories are saved, but the report has not been generated yet.",
+    "正在生成报告..." to "Generating the report...",
+    "正在生成修复报告..." to "Generating the repair report...",
+    "生成失败:{0};记忆不受影响,可以单独重试。" to
+      "Generation failed: {0}; your memories are unaffected and you can retry just the report.",
+    "无需调整" to "No changes needed",
+    "生成报告" to "Generate report",
+    "报告档位:" to "Report mode:",
+    "每次询问" to "Ask each time",
+    "总是生成" to "Always generate",
+    "每次询问:修复前问一次;总是生成:修复成功后直接生成一份报告(多一次模型请求,计入上面的预计费用)。" to
+      "Ask each time: ask once before a repair; Always generate: generate a report right after a repair succeeds (one extra model request, counted in the estimate above).",
+    "要生成修复报告吗" to "Generate a repair report?",
+    "报告会用这次的 API KEY 与同一个模型,对整理前后的记忆做一次对比说明;它只读整理前后的快照,不会改动记忆库。" to
+      "The report uses this API KEY and the same model to compare the memories before and after; it only reads the snapshots and never modifies the memory library.",
+    "报告会额外产生一次模型请求,预计费用约 {0}。" to
+      "The report costs one extra model request, estimated at about {0}.",
+    "拒绝" to "No thanks",
+    "仅一次" to "Just this once",
+    "总是" to "Always",
+    "报告没有生成成功,可以再点一次重试;记忆不受影响。" to
+      "The report was not generated; tap again to retry. Your memories are unaffected.",
+    "报告没有生成成功:{0}" to "The report was not generated: {0}",
+    "整理前后的快照读不出来" to "The before/after snapshots could not be read",
+    "没有可用的快照内容" to "There is no snapshot content to use",
+    "模型返回不完整或为空,已作废" to "The model returned an incomplete or empty response; discarded",
+    // ---- 开发者页:向量基准(P3) ----
+    "向量基准" to "Embedding benchmark",
+    "探测中..." to "Probing...",
+    "还没有数据 · 点一下探测" to "No data yet · tap to probe",
   )
   /**
    * 一行场景变更:`<旧值变更新值>`。两侧是日期/地点/天气原文(用户内容,不翻),
@@ -827,6 +1335,38 @@ internal object EnStrings {
     },
 
     // 备份(明文 .json)
+    Regex("用量记录已恢复 (\\d+) 条;前台采样本机已有记录,已跳过") to { m ->
+      "Restored ${m.g(1)} usage records; existing local foreground samples were skipped"
+    },
+    Regex("用量记录已恢复 (\\d+) 条") to { m -> "Restored ${m.g(1)} usage records" },
+    Regex("用量记录已跳过:本机已有(调用流水|未计量事件|调用流水 / 未计量事件)记录") to { m ->
+      val labels = m.g(1).replace("调用流水", "call logs").replace("未计量事件", "unmetered events")
+      "Usage records skipped: local $labels already exist"
+    },
+    Regex("用量记录恢复失败,已保留本机数据:(.*)", RegexOption.DOT_MATCHES_ALL) to { m ->
+      "Failed to restore usage records; local data was kept: ${deep(m.g(1))}"
+    },
+    Regex("用量表字段不兼容: (.*)") to { m -> "Incompatible usage table fields: ${m.g(1)}" },
+    Regex("用量表缺失: (.*)") to { m -> "Missing usage table: ${m.g(1)}" },
+    // P0 —— 调价倒计时:精确到小时的倒计时横幅
+    Regex("新价格即将生效:距生效还剩 (\\d+) 小时\\((.+?) 生效\\)") to { m ->
+      "A new price takes effect soon: in ${m.g(1)} hours (at ${m.g(2)})"
+    },
+    // P1 —— memory.db 备份恢复结果
+    Regex("记忆数据库已恢复 (\\d+) 条") to { m -> "Restored ${m.g(1)} memory database rows" },
+    Regex("记忆数据库已合并 (\\d+) 条\\(本机已有记录的角色已跳过\\)") to { m ->
+      "Merged ${m.g(1)} memory database rows (characters already present locally were skipped)"
+    },
+    Regex("记忆数据库恢复失败,已保留本机数据:(.*)", RegexOption.DOT_MATCHES_ALL) to { m ->
+      "Failed to restore the memory database; local data was kept: ${deep(m.g(1))}"
+    },
+    Regex("记忆表字段不兼容: (.*)") to { m -> "Incompatible memory table fields: ${m.g(1)}" },
+    Regex("记忆表缺失: (.*)") to { m -> "Missing memory table: ${m.g(1)}" },
+    // P0 —— 账单恢复结果
+    Regex("账单已恢复:价格规则 (\\d+) 条") to { m -> "Bill restored: ${m.g(1)} price rules" },
+    Regex("账单恢复失败,已保留本机计费配置:(.*)", RegexOption.DOT_MATCHES_ALL) to { m ->
+      "Failed to restore the bill; local billing settings were kept: ${deep(m.g(1))}"
+    },
     Regex("只写入了 (.+?) 字节") to { m -> "Only ${m.g(1)} bytes were written" },
     Regex("(.+?) 个角色") to { m -> "${m.g(1)} characters" },
     Regex("(.+?) 个会话\\((.+?) 条消息\\)") to { m -> "${m.g(1)} chats (${m.g(2)} messages)" },
@@ -1011,5 +1551,217 @@ internal object EnStrings {
       "You have been away for ${m.g(1)} minutes. Roll the time back to the previous round?"
     },
     Regex("\\[导演模式:(.+?)\\]") to { m -> "[Director: ${inner(m.g(1))}]" },
+    // ---- 消费统计(阶段 4):带数字的句子,由 ${} 拼出来后只剩规则能认 ----
+    Regex("已按现价重算 (\\d+) 条历史流水\\(原结算结果保留\\)") to { m ->
+      "Recomputed ${m.g(1)} historical records at current prices (original charges kept)"
+    },
+    Regex("存在 (\\d+) 种币种,按币种分行,不做跨币种合计") to { m ->
+      "${m.g(1)} currencies present; shown per currency, never summed across currencies"
+    },
+    Regex("共 (\\d+) 个角色 · 点一行看详情") to { m ->
+      "${m.g(1)} characters · tap a row for details"
+    },
+    Regex("(.+) · 与列表同一范围") to { m -> "${inner(m.g(1))} · same range as the list" },
+    Regex("历史数据无价格 (\\d+) 条") to { m -> "${m.g(1)} with no price info" },
+    Regex("未估算 (\\d+) 条") to { m -> "${m.g(1)} not estimated" },
+    Regex("未计量 (\\d+) 条") to { m -> "${m.g(1)} not metered" },
+    Regex("另有 (\\d+) 项未显示") to { m -> "${m.g(1)} more not shown" },
+    Regex("最长 (\\d+) 天") to { m -> "Longest ${m.g(1)} days" },
+    Regex("(\\d+) 天") to { m -> "${m.g(1)} days" },
+    Regex("(\\d+) 条") to { m -> "${m.g(1)} items" },
+    Regex("(\\d+) 字节") to { m -> "${m.g(1)} bytes" },
+    Regex("筛选 (\\d+)") to { m -> "Filter ${m.g(1)}" },
+    Regex("当前统计范围:(.+)") to { m -> "Current range: ${inner(m.g(1))}" },
+    Regex("统计范围:(.+)") to { m -> "Range: ${inner(m.g(1))}" },
+    Regex("当前:(.+)") to { m -> "Current: ${inner(m.g(1))}" },
+    Regex("费用\\((.+?)\\)") to { m -> "Cost (${m.g(1)})" },
+    Regex("输入 (\\S+) · 输出 (\\S+)") to { m -> "Input ${m.g(1)} · Output ${m.g(2)}" },
+    Regex("近 (\\d+) 天") to { m -> "Last ${m.g(1)} days" },
+    Regex("最高:(.+)") to { m -> "Peak: ${inner(m.g(1))}" },
+    // 「未知 12.34」:币种缺失时金额前面那半句
+    Regex("未知 (.+)") to { m -> "Unknown ${m.g(1)}" },
+    // 环形图/图例选中态必须在下面那批「输入 xxx」之前:
+    // 否则「缓存命中 已选」会被当成「缓存命中 + 值」,值里那条「已选」就没人翻了
+    Regex("(.+) 已选") to { m -> "${inner(m.g(1))} (selected)" },
+    // ---- 一档价的完整写法(输入 / 命中 / 未命中 / 输出 × 每 N token) ----
+    // 必须排在三段式之前:那条会把「/ 未命中 X」整段吞进「输出」的变量里,英文模式下就留着中文了。
+    Regex("单价 输入 (.+) / 命中 (.+) / 未命中 (.+) / 输出 (.+) (.+) 每 (.+) token") to { m ->
+      "Unit price: input ${m.g(1)} / hit ${m.g(2)} / miss ${m.g(3)} / output ${m.g(4)} ${m.g(5)} " +
+        "per ${m.g(6)} tokens"
+    },
+    Regex("输入 (.+) / 缓存命中 (.+) / 缓存未命中 (.+) / 输出 (.+) (.+) 每 (.+) token") to { m ->
+      "Input ${m.g(1)} / cache hit ${m.g(2)} / cache miss ${m.g(3)} / output ${m.g(4)} ${m.g(5)} " +
+        "per ${m.g(6)} tokens"
+    },
+    Regex("输入 (.+) / 命中 (.+) / 未命中 (.+) / 输出 (.+) (.+) 每 (.+) token") to { m ->
+      "Input ${m.g(1)} / hit ${m.g(2)} / miss ${m.g(3)} / output ${m.g(4)} ${m.g(5)} per ${m.g(6)} tokens"
+    },
+    // 结算行的 token 摘要:「输入 120 / 缓存 300 / 输出 800」
+    Regex("输入 (\\S+) / 缓存 (\\S+) / 输出 (\\S+)") to { m ->
+      "Input ${m.g(1)} / cache ${m.g(2)} / output ${m.g(3)}"
+    },
+    // 价格页的一档价摘要(输入 / 命中 / 输出)必须在下面「输入 xxx」之前整句匹配
+    Regex("输入 (.+) / 命中 (.+) / 输出 (.+) (.+)") to { m ->
+      "Input ${m.g(1)} / Hit ${m.g(2)} / Output ${m.g(3)} ${m.g(4)}"
+    },
+    // ---- 消费统计(阶段 4-B):规则编辑器与结算细节拼出来的句子 ----
+    Regex("「(.+?)」不是合法数字:(.*)", RegexOption.DOT_MATCHES_ALL) to { m ->
+      "“${deep(m.g(1))}” is not a valid number: ${m.g(2)}"
+    },
+    Regex("「(.+?)」不能是负数") to { m -> "“${deep(m.g(1))}” must not be negative" },
+    Regex("「(.+?)」不能为空") to { m -> "“${deep(m.g(1))}” is required" },
+    Regex("默认档 (.+)") to { m -> "Default tier ${deep(m.g(1))}" },
+    Regex("默认档(.+)") to { m -> "Default tier ${deep(m.g(1))}" },
+    Regex("时段「(.+?)」(.+)") to { m -> "Window “${deep(m.g(1))}” ${deep(m.g(2))}" },
+    Regex("节假日「(.+?)」(.+)") to { m -> "Holiday “${deep(m.g(1))}” ${deep(m.g(2))}" },
+    Regex("第 (\\d+) 档") to { m -> "tier ${m.g(1)}" },
+    Regex("第 (\\d+) 段") to { m -> "window ${m.g(1)}" },
+    Regex("时区 '(.+?)' 不是合法的 IANA ID") to { m -> "'${m.g(1)}' is not a valid IANA time zone id" },
+    Regex("(生效|失效)日期在时区 '(.+?)' 下落不到具体时刻") to { m ->
+      "The ${if (m.g(1) == "生效") "effective" else "end"} date does not resolve to a moment " +
+        "in zone '${m.g(2)}'"
+    },
+    Regex("时段 id 重复:(.+?)\\(同一档价请合并成一个时段,或改掉 id\\)") to { m ->
+      "Duplicate window id ${m.g(1)} (merge windows that share the same rates, or change the id)"
+    },
+    // 规则差异清单(保存前的确认面板)
+    Regex("新建规则:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "New rule: ${deep(m.g(1))}" },
+    Regex("时段 (.+?) (.+?) (输入 .* 每 \\d+ token)") to { m ->
+      "Window ${m.g(1)} ${deep(m.g(2))} ${deep(m.g(3))}"
+    },
+    Regex("新增时段 (.+?) (.+?) (每天|周[一二三四五六日](?:,周[一二三四五六日])*)") to { m ->
+      "Add window ${m.g(1)} ${deep(m.g(2))} ${deep(m.g(3))}"
+    },
+    Regex("移除时段 (.+)") to { m -> "Remove window ${m.g(1)}" },
+    Regex("新增节假日 (.+?)~(.+)") to { m -> "Add holiday ${m.g(1)}–${m.g(2)}" },
+    Regex("移除节假日 (.+?)~(.+)") to { m -> "Remove holiday ${m.g(1)}–${m.g(2)}" },
+    Regex("节假日 (.+?)~(.+?) (输入 .* 每 \\d+ token)") to { m ->
+      "Holiday ${m.g(1)}–${m.g(2)} ${deep(m.g(3))}"
+    },
+    Regex("生效期 (.+) → (.+)") to { m -> "Effective ${deep(m.g(1))} → ${deep(m.g(2))}" },
+    Regex("范围 (.+) → (.+)") to { m -> "Scope ${deep(m.g(1))} → ${deep(m.g(2))}" },
+    Regex("(.+) 适用星期 (.+) → (.+)") to { m ->
+      "${m.g(1)} weekdays ${deep(m.g(2))} → ${deep(m.g(3))}"
+    },
+    Regex("(.+) 时段 (.+) → (.+)") to { m -> "${m.g(1)} window ${deep(m.g(2))} → ${deep(m.g(3))}" },
+    Regex("(.+) 计价单位 每 (\\d+) → 每 (\\d+) token") to { m ->
+      "${deep(m.g(1))} pricing unit every ${m.g(2)} → every ${m.g(3)} tokens"
+    },
+    Regex("(.+) 币种 (.+) → (.+)") to { m -> "${deep(m.g(1))} currency ${m.g(2)} → ${m.g(3)}" },
+    Regex("(.+) (输入|缓存命中|缓存未命中|输出) (\\S+) (\\S+) → (\\S+) (\\S+)") to { m ->
+      "${deep(m.g(1))} ${deep(m.g(2))} ${m.g(3)} ${m.g(4)} → ${m.g(5)} ${m.g(6)}"
+    },
+    // 生效期:两侧留空时写「最早」「长期」
+    Regex("最早 起,至 (.+)") to { m -> "From the beginning to ${deep(m.g(1))}" },
+    Regex("(.+?) 起,至 长期") to { m -> "From ${deep(m.g(1))} with no end" },
+    Regex("(.+?) 起,至 (.+)") to { m -> "From ${deep(m.g(1))} to ${deep(m.g(2))}" },
+    // 时段窗口与适用星期:「09:00-次日 06:00」「周一,周三」
+    Regex("(\\d{2}:\\d{2})-次日 (\\d{2}:\\d{2})") to { m -> "${m.g(1)}–next day ${m.g(2)}" },
+    Regex("周[一二三四五六日](?:,周[一二三四五六日])*") to { m ->
+      m.value.split(",").joinToString(",") { inner(it) }
+    },
+    // 官方预设的峰谷行:「高峰时段(上午) 09:00-12:00」
+    Regex("(.+?) (\\d{2}:\\d{2}-(?:次日 )?\\d{2}:\\d{2})") to { m ->
+      "${deep(m.g(1))} ${deep(m.g(2))}"
+    },
+    // 价格页的操作结果提示
+    Regex("操作失败:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Action failed: ${m.g(1)}" },
+    Regex("预览失败:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Preview failed: ${m.g(1)}" },
+    Regex("重算失败:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Recompute failed: ${m.g(1)}" },
+    Regex("预设已不存在:(.+)") to { m -> "That preset no longer exists: ${m.g(1)}" },
+    Regex("已应用预设 (.+)") to { m -> "Preset applied: ${m.g(1)}" },
+    Regex("已复制为我的规则\\(user:(.+?)\\),可在「我的规则」里改单价") to { m ->
+      "Copied as your rule (user:${m.g(1)}); you can edit its rates under My rules"
+    },
+    Regex("已启用 (.+)") to { m -> "Enabled ${m.g(1)}" },
+    Regex("已停用 (.+?)\\(数据保留,随时可开\\)") to { m ->
+      "Disabled ${m.g(1)} (data kept, turn it back on any time)"
+    },
+    Regex("已删除规则 (.+);历史结算不受影响") to { m ->
+      "Deleted the rule ${m.g(1)}; historical settlements are unaffected"
+    },
+    Regex("已清除 (\\d+) 条重算结果;原始结算一直没被改动") to { m ->
+      "Cleared ${m.g(1)} recompute results; the original charges were never modified"
+    },
+    Regex("只显示最近 (\\d+) 条;要看更早的记录,换一个更小的时间区间。") to { m ->
+      "Only the latest ${m.g(1)} records are shown; pick a narrower time range to see older ones."
+    },
+    // 结算行的价格快照与筛选摘要
+    Regex("本地时间 (.+)") to { m -> "Local time ${m.g(1)}" },
+    Regex("规则 id (.+)") to { m -> "Rule id ${deep(m.g(1))}" },
+    Regex("规则 (.+)") to { m -> "Rule ${deep(m.g(1))}" },
+    Regex("来源 (.+)") to { m -> "Source ${deep(m.g(1))}" },
+    Regex("档位 (.+)") to { m -> "Tier ${deep(m.g(1))}" },
+    Regex("官方预设 (.+) v(\\d+)") to { m -> "Official preset ${m.g(1)} v${m.g(2)}" },
+    Regex("核实 (.+)") to { m -> "Verified ${deep(m.g(1))}" },
+    Regex("生效 (.+)") to { m -> "Effective ${deep(m.g(1))}" },
+    Regex("扫描 (\\d+) / 估算 (\\d+) / 未估算 (\\d+) / 写入 (\\d+)") to { m ->
+      "scanned ${m.g(1)} / priceable ${m.g(2)} / not estimated ${m.g(3)} / written ${m.g(4)}"
+    },
+    Regex("规则分布:(.*)", RegexOption.DOT_MATCHES_ALL) to { m -> "Rule breakdown: ${m.g(1)}" },
+    // 编辑器里的问题清单:「· 默认档「输入价」不能为空」
+    Regex("· (.+)") to { m -> "· ${deep(m.g(1))}" },
+    // 清除重算结果的确认正文(带区间 / 不带区间两种写法)
+    Regex("只清「(.+?)」里 (\\d+) 条记录上的 recomputed_\\* 五列;原始结算一分不动。") to { m ->
+      "Only the recomputed_* columns on ${m.g(2)} records inside “${deep(m.g(1))}” are cleared; " +
+        "the original charges are untouched."
+    },
+    Regex("只清 (\\d+) 条记录上的 recomputed_\\* 五列;原始结算一分不动。") to { m ->
+      "Only the recomputed_* columns on ${m.g(1)} records are cleared; the original charges are untouched."
+    },
+    Regex("金额按 BigDecimal 保存,不做浮点四舍五入;四项都按「每 (.+?) token」计。") to { m ->
+      "Amounts are stored as BigDecimal with no floating-point rounding; " +
+        "all four rates are per ${m.g(1)} tokens."
+    },
+    Regex("结束时刻早于开始:这段按「次日 (.+?)」算。") to { m ->
+      "The end is earlier than the start, so this window runs into the next day until ${m.g(1)}."
+    },
+    // 明细条目里单列的 token 数:「缓存命中 1.2k」
+    Regex("缓存命中 (.+)") to { m -> "Cache hit ${m.g(1)}" },
+    Regex("缓存写入 (.+)") to { m -> "Cache write ${m.g(1)}" },
+    Regex("推理 (.+)") to { m -> "Reasoning ${m.g(1)}" },
+    Regex("输入 (.+)") to { m -> "Input ${m.g(1)}" },
+    Regex("输出 (.+)") to { m -> "Output ${m.g(1)}" },
+    // ---- 消费统计(阶段 4-B):价格页里由变量拼出来的句子 ----
+    Regex("预设包更新日期 (.+)") to { m -> "Preset bundle updated ${m.g(1)}" },
+    Regex("更新到 v(\\d+)") to { m -> "Update to v${m.g(1)}" },
+    Regex("已重算 (\\d+) 条") to { m -> "${m.g(1)} recomputed" },
+    Regex("区间内 (\\d+) 条") to { m -> "${m.g(1)} in this range" },
+    Regex("有未知币种的结算,未参与合计") to { m -> "settlements with an unknown currency are excluded from the totals" },
+    Regex("原始 (.+)") to { m -> "Original ${m.g(1)}" },
+    Regex("重算 (.+)") to { m -> "Recomputed ${m.g(1)}" },
+    Regex("每 (\\d+) token · (.+)") to { m -> "per ${m.g(1)} tokens · ${m.g(2)}" },
+    // 时段窗口 + 星期(PriceText.window / days 拼出来的一行)
+    Regex("(.+) · 每天") to { m -> "${deep(m.g(1))} · every day" },
+    Regex("(.+) · 次日 (.+)") to { m -> "${m.g(1)} · next day ${m.g(2)}" },
+    Regex("(.+) · (周[一二三四五六日](?:,周[一二三四五六日])*)") to { m ->
+      "${deep(m.g(1))} · ${deep(m.g(2))}"
+    },
+    Regex("(\\d+) 个时段") to { m -> "${m.g(1)} windows" },
+    Regex("(\\d+) 个节假日窗口") to { m -> "${m.g(1)} holiday windows" },
+    // ---- 消费统计(阶段 4-B):规则编辑器校验文案的后半句 ----
+    // 这些句子在模型里是「时段「第 1 档」+ 这里的一句」拼起来的,外层只翻前缀,
+    // 后半句要靠 deep() 再走一遍规则表才翻得出来。
+    Regex("开始时间必须是 HH:mm\\(00:00-23:59\\)") to { "start time must be HH:mm (00:00-23:59)" },
+    Regex("结束时间必须是 HH:mm\\(24:00 表示到当天结束\\)") to {
+      "end time must be HH:mm (24:00 means the end of the day)"
+    },
+    Regex("开始与结束相同,覆盖不到任何时刻\\(整天请写 00:00-24:00\\)") to {
+      "start and end are identical, so this window covers no moment (write 00:00-24:00 for the whole day)"
+    },
+    Regex("适用星期必须在 1\\.\\.7") to { "weekdays must be within 1..7" },
+    Regex("开始日期必须是 yyyy-MM-dd") to { "start date must be yyyy-MM-dd" },
+    Regex("结束日期必须是 yyyy-MM-dd") to { "end date must be yyyy-MM-dd" },
+    Regex("开始日期晚于结束日期") to { "start date is later than the end date" },
+    // 差异清单里「默认档 + 半个句子」:外层规则已经吃掉前缀,这里补剩下的变量部分
+    Regex("计价单位 每 (\\d+) → 每 (\\d+) token") to { m ->
+      "pricing unit every ${m.g(1)} → every ${m.g(2)} tokens"
+    },
+    Regex("币种 (\\S+) → (\\S+)") to { m -> "currency ${m.g(1)} → ${m.g(2)}" },
+    Regex("时区 (.+) → (.+)") to { m -> "Time zone ${m.g(1)} → ${m.g(2)}" },
+    // 结算合计行的「历史无价格 N 条」(与「历史数据无价格 N 条」是两个调用点)
+    Regex("历史无价格 (\\d+) 条") to { m -> "${m.g(1)} with no price info" },
+    // 重算预览的「未估算原因」是「· 状态名:N 条」,状态名要先翻
+    Regex("(.+?):(\\d+) 条") to { m -> "${deep(m.g(1))}: ${m.g(2)} items" },
   )
 }

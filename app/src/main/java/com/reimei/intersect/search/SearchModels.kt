@@ -17,6 +17,9 @@ data class MatchSpan(val start: Int, val end: Int)
  * @param rrfScore RRF 融合得分(见 HybridSearchEngine.rrfMerge 的公式),越大越相关
  * @param matchSpans 字面命中(精确/模糊)的高亮区间列表;**向量命中为 null** ——
  *   语义相似没有字符级对应,UI 不应该高亮
+ * @param metadata 这条命中在 vectors.metadata_tags 里带的标签(全部按字符串给出)。
+ *   动态记忆召回(P1)靠它读 `tier` / `from` / `to` / `hash`,通用检索不用它 ——
+ *   给个空 Map 的默认值,旧调用方与单测不受影响。
  */
 data class SearchResult(
   val id: String,
@@ -24,6 +27,7 @@ data class SearchResult(
   val sourceType: String,
   val rrfScore: Double,
   val matchSpans: List<MatchSpan>?,
+  val metadata: Map<String, String> = emptyMap(),
 )
 
 /** 检索引擎接口:两个用例共用的统一入口。 */

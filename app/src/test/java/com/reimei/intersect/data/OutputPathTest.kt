@@ -87,10 +87,10 @@ class OutputPathTest {
   }
 
   @Test
-  fun `未设定时默认目录是共享存储根下的 Download`() {
+  fun `未设定时默认目录是共享存储根下的 Download intersect`() {
     val root = File(sandbox, "storage").apply { mkdirs() }
     assertEquals(
-      File(root, "Download").absolutePath,
+      File(File(root, "Download"), "intersect").absolutePath,
       OutputPath.defaultIn(root).absolutePath
     )
   }

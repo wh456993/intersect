@@ -13,6 +13,9 @@ import com.reimei.intersect.data.Msg
 import com.reimei.intersect.data.RoleplayMode
 import com.reimei.intersect.data.SceneTime
 import com.reimei.intersect.data.UsageLog
+import com.reimei.intersect.data.UsageCharacters
+import com.reimei.intersect.data.UsageModelRole
+import com.reimei.intersect.data.UsageProviders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -249,15 +252,16 @@ object MemoryPipeline {
     // 元信息:总结让模型知道这批对话开始时角色是什么状态(纯名词,不含数值)。
     // 播种来源必须与发消息那条路一致(设置页的值 + 时钟),否则会把默认值永久钉进 rolling_meta。
     val meta = runCatching { repo.loadMeta(friendId, liveMeta(context, friendId)) }.getOrNull()
+    val requestUsage = MemoryRequestUsage(context, apiKey, friendId, UsageModelRole.MEMORY)
     val result = MicroSummarizer.summarize(
       apiKey = apiKey,
       rounds = MemoryRounds.texts(range.rounds, range.fromRound),
       meta = meta,
       // 长度上限沿用记忆库页的滑块(旧设置项仍然生效),夹在 250~600
       maxTokens = targetTokens(context, friendId),
+      onRequestResult = requestUsage::result,
+      onRequestCancelled = requestUsage::cancelled,
     )
-    // 总结也是要花钱的一次请求:无论结果最终是否被采用,都记一条消耗流水
-    (result as? MicroSummaryResult.Ok)?.let { recordUsage(context, apiKey, friendId, it.usage) }
     val ok = result as? MicroSummaryResult.Ok ?: return false
     if (!commitMicro(context, friendId, range, ok, snapshotCount, messageCount())) return false
 
@@ -307,7 +311,8 @@ object MemoryPipeline {
       text = ok.text,
       score = ok.score,
     )
-    repo.applyMetaUpdate(friendId, ok.update)
+    // P1 —— 行不存在时以设置页的播种值为起点建一行,不静默丢掉 AI 写回的状态
+    repo.applyMetaUpdate(friendId, ok.update, seed = runCatching { liveMeta(context, friendId) }.getOrNull())
     BugLog.log(
       "总结",
       "写入DB成功 friend=$friendId · 微总结第 ${range.fromRound}-${range.toRound} 轮 · " +
@@ -341,8 +346,8 @@ object MemoryPipeline {
     val plan = nodePlan(watermark, repo.pendingMicro(friendId, watermark)) ?: return
     if (repo.hasNode(friendId, plan.fromRound, plan.toRound)) return
 
-    val result = NodeSummarizer.summarize(apiKey, plan.texts)
-    (result as? NodeSummaryResult.Ok)?.let { recordUsage(context, apiKey, friendId, it.usage) }
+    val requestUsage = MemoryRequestUsage(context, apiKey, friendId, UsageModelRole.MEMORY)
+    val result = NodeSummarizer.summarize(apiKey, plan.texts, requestUsage::result, requestUsage::cancelled)
     val ok = result as? NodeSummaryResult.Ok ?: return
     // 与微总结同一把尺子:这段期间消息被删过就不写
     if (messageCount() < snapshotCount) return
@@ -400,14 +405,20 @@ object MemoryPipeline {
   }
 
   /**
-   * 总结要用的元信息:**套好时钟**的那一份(本体代入走真实时间,角色代入走剧情时钟 / 手填值)。
+   * 总结要用的元信息:**套好时钟**的那一份(本体代入走真实时间,角色代入走剧情时钟)。
    *
    * 流水线手上只有 friendId,扮演模式得从角色记录里查;查不到按角色代入算。
+   * P0 —— 角色代入的时间读剧情时钟账本(与发消息那条路同一口径),不再回落到手填值。
    */
   private fun liveMeta(context: Context, friendId: String): MetaInfo {
     val mode = FriendsStore.load(context).firstOrNull { it.id == friendId }?.roleplayMode
       ?: RoleplayMode.AVATAR_BASED
-    return SceneTime.applyTo(MetaInfoStore.load(context, friendId), mode)
+    val clock = com.reimei.intersect.data.time.ClockStore.load(context, friendId).state
+    return SceneTime.applyTo(
+      MetaInfoStore.load(context, friendId),
+      mode,
+      fiction = SceneTime.LedgerFictionClock(clock),
+    )
   }
 
   /** [micros] 按「新 → 旧」给出,判断它们的轮次区间是否首尾衔接。 */
@@ -415,19 +426,6 @@ object MemoryPipeline {
     if (micros.size < 2) return true
     val ordered = micros.sortedBy { it.fromRound }
     return ordered.zipWithNext().all { (a, b) -> b.fromRound == a.toRound + 1 }
-  }
-
-  /** 消耗流水:失败的请求不计费,所以只在成功分支调用(与主聊天的口径一致)。 */
-  private suspend fun recordUsage(context: Context, apiKey: ApiKey, friendId: String, usage: ApiUsage?) {
-    withContext(Dispatchers.IO) {
-      UsageLog.record(
-        context = context.applicationContext,
-        keyGroupId = apiKey.id,
-        model = apiKey.model,
-        chatWindowId = friendId,
-        usage = usage,
-      )
-    }
   }
 
   /** 占单飞标记;[pausedForRepair] 期间也拒绝占位(与暂停共用一把锁,不留窗口期)。 */
@@ -578,13 +576,15 @@ object MemoryPipeline {
       "阻塞式总结 friend=$friendId · 水位 $covered · 本次第 ${range.fromRound}-${range.toRound} 轮"
     )
     val meta = runCatching { repo.loadMeta(friendId, liveMeta(context, friendId)) }.getOrNull()
+    val requestUsage = MemoryRequestUsage(context, apiKey, friendId, UsageModelRole.MEMORY)
     val result = MicroSummarizer.summarize(
       apiKey = apiKey,
       rounds = MemoryRounds.texts(range.rounds, range.fromRound),
       meta = meta,
       maxTokens = targetTokens(context, friendId),
+      onRequestResult = requestUsage::result,
+      onRequestCancelled = requestUsage::cancelled,
     )
-    (result as? MicroSummaryResult.Ok)?.let { recordUsage(context, apiKey, friendId, it.usage) }
     val ok = result as? MicroSummaryResult.Ok
       ?: return BlockingOutcome.Failed(
         (result as? MicroSummaryResult.Fail)?.message?.takeIf { it.isNotBlank() } ?: "总结失败"

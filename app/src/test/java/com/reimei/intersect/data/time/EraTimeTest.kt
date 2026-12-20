@@ -2,6 +2,7 @@ package com.reimei.intersect.data.time
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,7 +59,9 @@ class EraTimeTest {
 
   @Test
   fun `纪年名过长或年份越界一律拒绝`() {
-    assertNull(SceneCalendar.parse("纪".repeat(SceneConfig.ERA_NAME_MAX_CHARS + 1) + "302.5.6 8:22"))
+    // 旧上限(祖父条款)以内仍能读回来,超过才拒
+    assertNotNull(SceneCalendar.parse("纪".repeat(SceneConfig.ERA_NAME_MAX_CHARS + 1) + "302.5.6 8:22"))
+    assertNull(SceneCalendar.parse("纪".repeat(SceneConfig.ERA_NAME_LEGACY_MAX_CHARS + 1) + "302.5.6 8:22"))
     assertNull(SceneCalendar.parse("第三纪 +99999.5.6 8:22"))
     assertNull(SceneCalendar.parse("第三纪 +302.13.6 8:22"))   // 月份越界
     assertNull(SceneCalendar.parse("第三纪 +302.5.6 25:00"))   // 小时越界

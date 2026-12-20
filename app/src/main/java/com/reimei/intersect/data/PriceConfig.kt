@@ -65,14 +65,29 @@ object Pricing {
     completionTokens: Int,
     usdToCny: Double = DEFAULT_USD_TO_CNY
   ): Double {
+    val raw = rawCost(price, promptTokens, cachedTokens, completionTokens)
+    return if (price.currency == CURRENCY_USD) raw * usdToCny.coerceAtLeast(0.0) else raw
+  }
+
+  /**
+   * 同一个公式,但**不做汇率换算**:得到的是模型自身计价币种下的金额。
+   *
+   * 统计库要把「原始金额 + 币种 + 当时用的汇率」分别存下来(见 [UsageWriter]),
+   * 所以换算前后两个值都得能单独取到。
+   */
+  fun rawCost(
+    price: ModelPrice,
+    promptTokens: Int,
+    cachedTokens: Int,
+    completionTokens: Int
+  ): Double {
     val prompt = promptTokens.coerceAtLeast(0)
     val cached = cachedTokens.coerceIn(0, prompt)
     val uncached = prompt - cached
     val completion = completionTokens.coerceAtLeast(0)
-    val raw = uncached / TOKENS_PER_UNIT * price.input +
+    return uncached / TOKENS_PER_UNIT * price.input +
       cached / TOKENS_PER_UNIT * price.cacheRead +
       completion / TOKENS_PER_UNIT * price.output
-    return if (price.currency == CURRENCY_USD) raw * usdToCny.coerceAtLeast(0.0) else raw
   }
 }
 
@@ -158,44 +173,17 @@ object PriceConfigStore {
   }
 
   /**
-   * 用当前单价把历史流水的费用全部重算一遍(只改 `cost`,token 数原样)。
+   * 用当前价格把历史流水**重新算一遍**,结果写进 `recomputed_*` 列(阶段 3 起)。
    *
-   * 单价改完让用户自己点「重算」,而不是保存就自动跑一遍:
-   * 重算是全表扫描,流水多了以后不该在用户只是改个汇率时悄悄发生。
+   * 阶段 1 的实现是直接改 `cost` —— 那等于「改一次价格就把历史账改写一次」,与阶段 3 的
+   * 「历史费用必须稳定」冲突。现在改成调用 [UsageRecompute.run]:原始结算结果
+   * (`cost` / `estimated_amount` / `original_*` / 价格快照)一个字节都不动,重算结果另存一列,
+   * 两套数字可以并排看。返回摘要以区分重算失败和审计记录失败。
+   *
+   * 重算依旧只由用户主动触发(设置页的「保存并重算」),不在保存配置时自动跑 ——
+   * 那是全表扫描,不该在用户只改个汇率时悄悄发生。
    */
-  fun recompute(context: Context): Int {
-    val config = load(context)
-    val db = UsageDb.of(context).writableDatabase
-    val rows = mutableListOf<Pair<Long, Double>>()
-    db.rawQuery(
-      "SELECT id, model_name, prompt_tokens, cached_tokens, completion_tokens FROM api_call_logs",
-      null
-    ).use { cursor ->
-      while (cursor.moveToNext()) {
-        val id = cursor.getLong(0)
-        val model = cursor.getString(1).orEmpty()
-        val cost = Pricing.costInCny(
-          price = config.priceOf(model),
-          promptTokens = cursor.getInt(2),
-          cachedTokens = cursor.getInt(3),
-          completionTokens = cursor.getInt(4),
-          usdToCny = config.usdToCny
-        )
-        rows.add(id to cost)
-      }
-    }
-    if (rows.isEmpty()) return 0
-    db.beginTransaction()
-    try {
-      rows.forEach { (id, cost) ->
-        db.execSQL("UPDATE api_call_logs SET cost = ? WHERE id = ?", arrayOf<Any>(cost, id))
-      }
-      db.setTransactionSuccessful()
-    } finally {
-      db.endTransaction()
-    }
-    return rows.size
-  }
+  fun recompute(context: Context): RecomputeSummary? = UsageRecompute.run(context)
 
   private fun prefsOf(context: Context) = context.appPrefs(PREFS)
 

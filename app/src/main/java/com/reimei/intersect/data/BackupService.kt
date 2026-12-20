@@ -2,6 +2,9 @@ package com.reimei.intersect.data
 
 import android.content.Context
 import android.net.Uri
+import com.reimei.intersect.data.memory.MemoryCenterBackup
+import com.reimei.intersect.data.memory.MemoryDb
+import com.reimei.intersect.search.SearchIndexer
 
 /** 备份文件头部的预览信息。 */
 data class BackupPreview(
@@ -20,6 +23,7 @@ data class BackupArchive(
   val fileName: String,
   val section: BackupSection,
   val counts: BackupCounts,
+  val usageMissing: Boolean = false,
 )
 
 /** 导出结果:存成了什么名字、包含哪一类内容。 */
@@ -27,6 +31,7 @@ data class ExportedBackup(
   val name: String,
   val section: BackupSection,
   val counts: BackupCounts,
+  val usageMissing: Boolean = false,
 )
 
 /**
@@ -65,6 +70,11 @@ data class RestoreResult(
   val apiKeysUpdated: Int = 0,
   /** 这份备份里带了「我」的名片(昵称 / 头像 / 签名 / 在线状态),并且已经写回。 */
   val profileRestored: Boolean = false,
+  val usageStatus: String? = null,
+  /** P1 —— memory.db(微/大总结 + 滚动状态)的恢复结果;null = 这份备份没有这一段。 */
+  val memoryStatus: String? = null,
+  /** P0 —— JSON 账单里的计费信息恢复结果;null = 这份备份没有账单段。 */
+  val billingStatus: String? = null,
 ) {
   fun summary(): String = buildList {
     if (charactersAdded > 0 || charactersUpdated > 0) {
@@ -82,6 +92,9 @@ data class RestoreResult(
     if (profileRestored) {
       add("个人资料已恢复")
     }
+    memoryStatus?.let { add(it) }
+    billingStatus?.let { add(it) }
+    usageStatus?.let { add(it) }
   }.joinToString(" · ").ifEmpty { "没有可恢复的内容" }
 }
 
@@ -139,7 +152,7 @@ object BackupService {
       payload = BackupFormat.payloadJson(payload),
     )
     val name = BackupFiles.fileName(section, subjectOf(section, selectedIds, payload), nowMs)
-    return BackupArchive(envelope.toJson(), name, section, counts)
+    return BackupArchive(envelope.toJson(), name, section, counts, section == BackupSection.Full && payload.usage == null)
   }
 
   /**
@@ -175,6 +188,7 @@ object BackupService {
       name = BackupFiles.displayName(appContext, uri),
       section = envelope.section,
       counts = envelope.counts,
+      usageMissing = envelope.section == BackupSection.Full && !envelope.payload.has("usage"),
     )
   }
 
@@ -223,6 +237,8 @@ object BackupService {
     BackupSection.ApiKeys -> BackupPayload(apiKeys = ApiKeyStore.load(context))
     BackupSection.Full -> {
       val characters = FriendsStore.load(context)
+      // P0 —— 用量只快照一次:备份的 usage 段与 JSON 账单里的用量是同一份
+      val usage = try { UsageCenterBackup.snapshot(UsageDb.of(context).writableDatabase) } catch (_: Exception) { null }
       BackupPayload(
         characters = characters,
         chats = ChatStore.load(context) ?: emptyList(),
@@ -231,6 +247,12 @@ object BackupService {
         avatars = avatarsOf(context, characters),
         // 「我」的名片不属于任何角色卡:昵称 / 头像 / 签名 / 在线状态得自己带上
         me = MeProfile.snapshot(context),
+        // 用量库读取失败时仍导出其它内容;调用方必须提示这份备份缺少用量。
+        usage = usage,
+        // P1 —— memory.db 的逻辑快照(读不出来时为 null,与用量同一套降级)
+        memoryDb = try { MemoryCenterBackup.snapshot(MemoryDb.getInstance(context).openHelper.writableDatabase) } catch (_: Exception) { null },
+        // P0 —— JSON 账单:计费信息 + 调价记录 + 用量
+        billing = try { BillingBill.build(context, usage) } catch (_: Exception) { null },
       )
     }
   }
@@ -331,8 +353,35 @@ object BackupService {
     // 记忆统一交给 restoreMemories 处理:否则同一批记忆会被写两次、完成提示里的「记忆 +N」永远是 0
     val chats = restoreChats(context, payload, mode, section, withMemories = false)
     val memories = restoreMemories(context, payload, mode, section, missingAsEmpty = true)
+    // P1 —— memory.db(微总结 / 大总结 / 滚动状态)跟在一起恢复:逻辑逐表写回,不替换打开着的库文件。
+    // 放在会话之后:备份里的 friendId 对应的会话已经先写回来了。
+    val memoryStatus = try {
+      MemoryCenterBackup.restore(MemoryDb.getInstance(context).openHelper.writableDatabase, payload.memoryDb, mode)
+    } catch (e: Exception) {
+      "记忆数据库恢复失败,已保留本机数据:${e.message ?: "未知错误"}"
+    }
     val apiKeys = restoreApiKeys(context, payload, mode, section)
     val profile = restoreMe(context, payload)
+    // P0 —— JSON 账单里的计费信息(价格规则 + 调价记录);用量在下面单独恢复
+    val billingStatus = try {
+      BillingBill.restoreConfig(context, payload.billing)
+    } catch (e: Exception) {
+      "账单恢复失败,已保留本机计费配置:${e.message ?: "未知错误"}"
+    }
+    // 用量:优先备份的 usage 段;老备份没有的话再看账单里的那一段
+    val usageSnapshot = payload.usage ?: BillingBill.usageOf(payload.billing)
+    val usageStatus = if (usageSnapshot == null) {
+      "用量记录未包含在备份中,已保留本机数据"
+    } else {
+      try {
+        UsageCenterBackup.restore(UsageDb.of(context).writableDatabase, usageSnapshot)
+      } catch (e: Exception) {
+        "用量记录恢复失败,已保留本机数据:${e.message ?: "未知错误"}"
+      }
+    }
+    // 会话 / 记忆被换过之后索引是旧的:排一次回填(索引源是 ChatStore + MemoryStore,
+    // 不读 memory.db,所以只要量回填就会收敛)。失败不影响恢复结果。
+    runCatching { SearchIndexer.scheduleOnce(context) }
     return RestoreResult(
       mode = mode,
       section = section,
@@ -345,6 +394,9 @@ object BackupService {
       apiKeysAdded = apiKeys.apiKeysAdded,
       apiKeysUpdated = apiKeys.apiKeysUpdated,
       profileRestored = profile,
+      usageStatus = usageStatus,
+      memoryStatus = memoryStatus,
+      billingStatus = billingStatus,
     )
   }
 

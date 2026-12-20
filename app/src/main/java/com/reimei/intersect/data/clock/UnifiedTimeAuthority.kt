@@ -39,6 +39,9 @@ enum class TimeWriteSource {
 
   /** 前置模型的提案经过程序校验后提交。 */
   PRE_MODEL,
+
+  /** P0 —— 按现实时间速率自动推进(程序基线)。 */
+  PROGRAM_TICK,
 }
 
 /** 某一刻的两套时间状态:**正式时间状态**([clock])与派生的虚拟时钟([virtual])。 */
@@ -123,6 +126,27 @@ class UnifiedTimeAuthority(
     source: TimeWriteSource = TimeWriteSource.CONSOLE_ADVANCE,
   ): TimeWriteResult = write(source, atRound) {
     session.applyCommand(DirectorCommand.Advance(minutes), atRound = atRound)
+  }
+
+  /**
+   * P0 —— 按现实时间速率推进:现实里走过的整分钟 [minutes] 交给程序基线
+   * ([ClockSession.advanceProgram] → [com.reimei.intersect.data.time.TimeAuthority.advanceProgram]),
+   * 倍率由时钟自己乘,虚拟时钟按同一增量镜像。
+   *
+   * 暂停中(`/time pause`)或倍率把增量吃成 0 时返回 `applied = false`(不写盘、不发事件)。
+   */
+  fun advanceProgramMinutes(minutes: Int, atRound: Int = 0): TimeWriteResult {
+    if (minutes <= 0) {
+      return TimeWriteResult(applied = false, echo = "时间没有变化", before = snapshot(), after = snapshot())
+    }
+    return write(TimeWriteSource.PROGRAM_TICK, atRound) {
+      val tx = session.advanceProgram(minutes, atRound = atRound)
+      if (tx == null) {
+        DirectorOutcome(echo = "时钟暂停或没有变化,未推进", applied = false)
+      } else {
+        DirectorOutcome(echo = tx.summary(), applied = true, tx = tx)
+      }
+    }
   }
 
   /** `/time ...` 全部结构化指令(对齐 / 推进 / 设时刻 / 暂停 / 倍率)。 */

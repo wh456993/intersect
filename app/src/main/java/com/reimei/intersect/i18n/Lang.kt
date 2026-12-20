@@ -14,6 +14,16 @@ import com.reimei.intersect.data.LangSetting
 fun t(zh: String): String {
   // 先读状态再判断:英文关着的时候也要登记依赖,否则切到英文不会重组
   if (!LangSetting.english) return zh
+  return translate(zh)
+}
+
+/**
+ * 不读语言开关的翻译(整句表 → 规则表 → 分段):[t] 与单测共用同一份逻辑。
+ *
+ * 单测直接调这里的意义:规则表的顺序(谁在前面)与分段兜底都是行为的一部分,
+ * 测试里另抄一份的话,抄错了测试照样绿,界面照样漏翻。
+ */
+internal fun translate(zh: String): String {
   if (zh.isEmpty()) return zh
   EnStrings.exact[zh]?.let { return it }
   return matchPattern(zh)
@@ -50,17 +60,26 @@ fun t(zh: String, vararg args: Any?): String {
 /** 句子里的名字、数字拼出来的字符串(如「找到 3 条记录」)按规则表反查。 */
 private fun matchPattern(zh: String): String {
   if (!HAS_CJK.containsMatchIn(zh)) return zh
+  val segments = if (zh.contains(SEGMENT_SEP)) zh.split(SEGMENT_SEP) else null
+  // 结算行、规则行这类「A · B · C」是几个独立字段拼出来的:先按分段各翻各的。
+  // 必须排在规则表之前 —— 贪婪的单变量规则(如「输入 (.+)」)会把整行当成一个变量吞掉,
+  // 结果只有第一段被翻,后面几段原样留在中文里。
+  if (segments != null) {
+    val joined = segments.joinToString(SEGMENT_SEP) { translate(it) }
+    // 只有整行都不再有中文残留时才采用分段结果:还留着中文的多半是用户数据(纪年名之类),
+    // 交给规则表处理更合适(那边有「只翻前缀」这类专门规则)。
+    if (joined != zh && !HAS_CJK.containsMatchIn(joined)) return joined
+  }
   val rules = EnStrings.patterns
   for (index in rules.indices) {
     val rule = rules[index]
     val match = rule.first.matchEntire(zh) ?: continue
     return rule.second(match)
   }
-  // 备份规模这类「A · B · C」是运行时拼出来的,整串查不到规则:拆开各翻各的再拼回去
-  val raw = zh.split(SEGMENT_SEP)
-  if (raw.size > 1) {
-    val parts = raw.map { part -> EnStrings.exact[part] ?: matchPattern(part) }
-    if (parts != raw) return parts.joinToString(SEGMENT_SEP)
+  // 规则表也没命中:退回分段的部分翻译,至少把认得出来的那几段翻掉
+  if (segments != null) {
+    val parts = segments.map { part -> EnStrings.exact[part] ?: matchPattern(part) }
+    if (parts != segments) return parts.joinToString(SEGMENT_SEP)
   }
   return zh
 }
@@ -75,3 +94,11 @@ internal fun MatchResult.g(n: Int): String = groupValues[n]
 
 /** 规则表里对捕获到的中文再查一次对照表(处理「全部 + 维度名」这类拼接)。 */
 internal fun inner(zh: String): String = EnStrings.exact[zh] ?: zh
+
+/**
+ * 拼接行里的子片段:先查整句表,查不到再走一遍规则表。
+ *
+ * 用于「默认档 + 一档价」「时段 + 窗口 + 单价」这种由两三段拼出来的行 —— 只查整句表的话
+ * 子片段(本身是规则拼出来的)永远翻不出英文。只递归一层,不做无限下钻。
+ */
+internal fun deep(zh: String): String = EnStrings.exact[zh] ?: matchPattern(zh)

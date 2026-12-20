@@ -97,6 +97,13 @@ class ClockSession(
     }
   }
 
+  /**
+   * 程序基线推进(按现实时间速率):[deltaMinutes] 是现实里走过的分钟数,倍率与暂停由
+   * [TimeAuthority.advanceProgram] 处理。暂停中 / 没有变化时返回 null(不留「什么都没变」的事务)。
+   */
+  fun advanceProgram(deltaMinutes: Int, atRound: Int = 0): ClockTxLog? =
+    authority.advanceProgram(deltaMinutes, atRound)
+
   /** 按 `tx_id` 回滚。返回回滚后的事务;找不到或已回滚过则 null。 */
   fun rollback(txId: String, atRound: Int = 0): ClockTxLog? =
     try {

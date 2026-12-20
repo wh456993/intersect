@@ -1,5 +1,6 @@
 package com.reimei.intersect.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.reimei.intersect.PREFS_NAME
 import com.reimei.intersect.R
 import com.reimei.intersect.data.BackupDocument
 import com.reimei.intersect.data.BackupDrafts
@@ -34,6 +36,7 @@ import com.reimei.intersect.data.BackupPreview
 import com.reimei.intersect.data.BackupSection
 import com.reimei.intersect.data.BackupService
 import com.reimei.intersect.data.BackupStats
+import com.reimei.intersect.data.ExportAccess
 import com.reimei.intersect.data.OutputPath
 import com.reimei.intersect.data.OutputPathSetting
 import com.reimei.intersect.data.RestoreMode
@@ -66,6 +69,7 @@ fun BackupPage(
   BackHandler { onBack() }
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
   var stats by remember { mutableStateOf(BackupStats()) }
   var busy by remember { mutableStateOf<BackupSection?>(null) }
@@ -135,6 +139,7 @@ fun BackupPage(
           message = BackupMessage(
             title = "导出完成",
             body = result.counts.summary(),
+            warning = if (result.usageMissing) "用量记录读取失败,此备份不包含用量记录" else null,
             // 拆成独立行而不是拼成一整串:整串查不到翻译表,i18n 会静默失效
             detail = where
           )
@@ -155,6 +160,13 @@ fun BackupPage(
    */
   fun startExport(section: BackupSection, selectedIds: Set<String>? = null) {
     if (busy != null) return
+    // 附录 B —— 用默认保存位置(没自定义过导引路径)导出时,先引导授权再写入:
+    // 没拿到「所有文件访问权限」就不先打包、也不静默写失败,直接开授权页。
+    // 这道门在 [ExportAccess] 里,用量导出与开发者日志导出走的是同一份。
+    if (!ExportAccess.requireAllFiles(context, prefs)) {
+      message = BackupMessage(title = ExportAccess.DENY_TITLE, body = ExportAccess.DENY_BODY)
+      return
+    }
     busy = section
     scope.launch {
       // 先打包:它的内容两种落地方式都要用(直写 / 暂存给选择器)
@@ -180,6 +192,7 @@ fun BackupPage(
           message = BackupMessage(
             title = "导出完成",
             body = archive.counts.summary(),
+            warning = if (archive.usageMissing) "用量记录读取失败,此备份不包含用量记录" else null,
             detail = "已保存到默认路径:\n${written.getOrThrow().absolutePath}"
           )
           return@launch
@@ -381,6 +394,9 @@ fun BackupPage(
       text = {
         Column {
           Text(current.body, fontSize = 13.sp, color = AppTheme.colors.textSecondary)
+          current.warning?.let { warning ->
+            Text(warning, fontSize = 13.sp, color = AppTheme.colors.textSecondary)
+          }
           current.detail?.let { detail ->
             Spacer(Modifier.height(8.dp))
             Text(detail, fontSize = 13.sp, color = AppTheme.colors.textSecondary)
@@ -428,6 +444,7 @@ private class BackupMessage(
   val body: String,
   /** 次一级的说明(如保存到了哪里),正常颜色。 */
   val detail: String? = null,
+  val warning: String? = null,
 )
 
 /** 已经读好候选、正等用户勾选的一份导出请求。 */
@@ -652,9 +669,9 @@ private fun RestoreDialog(
             BackupSection.Full -> when (mode) {
               // 自己的名片只有一份,合并与覆盖都直接以备份为准 —— 这一点得写在用户点确认之前
               RestoreMode.Merge -> "合并:保留本机全部数据,只补充备份里多出来的角色、消息与配置;" +
-                "你自己的头像、昵称、签名与在线状态会换成备份里的"
+                "你自己的头像、昵称、签名与在线状态会换成备份里的。覆盖模式也不会清空本机用量。本机调用流水或未计量事件非空时跳过用量恢复;仅前台采样非空时保留采样并恢复用量。备份缺少用量时保留本机数据"
               RestoreMode.Replace -> "覆盖:本机的角色卡、聊天记录(含记忆)与模型配置会被备份内容整份替换;" +
-                "你自己的头像、昵称、签名与在线状态也会换成备份里的"
+                "你自己的头像、昵称、签名与在线状态也会换成备份里的。覆盖模式也不会清空本机用量。本机调用流水或未计量事件非空时跳过用量恢复;仅前台采样非空时保留采样并恢复用量。备份缺少用量时保留本机数据"
             }
           },
           fontSize = 12.sp,

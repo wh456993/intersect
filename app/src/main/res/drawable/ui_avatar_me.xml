@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/make_ui_icons.js 生成,坐标即在脚本里定义 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <path
+      android:pathData="M0,0L108,0L108,108L0,108Z"
+      android:fillColor="#FFD5D8DC" />
+  <path
+      android:pathData="M35,42a19,19 0 1,0 38,0a19,19 0 1,0 -38,0Z"
+      android:fillColor="#FFFFFFFF" />
+  <path
+      android:pathData="M20,108C20,84 34,68 54,68C74,68 88,84 88,108Z"
+      android:fillColor="#FFFFFFFF" />
+</vector>

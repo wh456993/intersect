@@ -60,6 +60,20 @@ class UsageQueriesTest {
   }
 
   @Test
+  fun 结算查询失败必须传播而非返回空结果() {
+    db.beginTransaction()
+    try {
+      db.execSQL("ALTER TABLE api_call_logs RENAME TO api_call_logs_hidden")
+      val failure = runCatching { UsageSettlement.totals(context) }.exceptionOrNull()
+      assertTrue("合计查询失败必须传播", failure != null)
+      assertTrue("分页查询失败必须传播", runCatching { UsageSettlement.page(context) }.isFailure)
+      assertTrue("计数查询失败必须传播", runCatching { UsageSettlement.count(context) }.isFailure)
+    } finally {
+      db.endTransaction() // 回滚表名变更
+    }
+  }
+
+  @Test
   fun 按密钥组与模型分组聚合() {
     insertLog(base, "key_1", "deepseek-flash", "friend_a", prompt = 1000, cached = 400, completion = 500, cost = 0.5)
     insertLog(base, "key_1", "deepseek-flash", "friend_b", prompt = 200, cached = 0, completion = 100, cost = 0.2)
@@ -133,7 +147,7 @@ class UsageQueriesTest {
 
     // 把 deepseek-flash 的输入价改成 3 元/百万 token,重算后 1M 输入 = 3 元
     PriceConfigStore.save(context, PriceConfig().withPrice("deepseek-flash", ModelPrice(3.0, 0.5, 8.0)))
-    assertEquals(1, PriceConfigStore.recompute(context))
+    assertEquals(1, PriceConfigStore.recompute(context)?.scanned)
 
     val cost = UsageQueries.load(context, UsageFilter()).cost
     assertEquals(3.0, cost, 1e-6)

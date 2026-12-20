@@ -3,6 +3,7 @@ package com.reimei.intersect.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import java.util.TreeSet
@@ -31,12 +32,20 @@ enum class UsagePeriod(val label: String) {
 data class UsageRange(
   val fromMs: Long? = null,
   val toMs: Long? = null,
-  val presetDays: Int? = null
+  val presetDays: Int? = null,
+  /**
+   * 给自带锚点的区间(今日 / 本周 / 本月 / 自定义)用的显示文案。
+   *
+   * 为空时退回旧规则(「近 N 天」/「全部时间」),所以既有的 `All` 与 `lastDays()` 的
+   * 文案与行为一个字都没变 —— 阶段 4 的日期档位只多一个字段,不是换一套语义。
+   */
+  val presetLabel: String? = null
 ) {
   val active: Boolean get() = fromMs != null || toMs != null
 
   /** 顶部显示的范围文本。 */
-  val label: String get() = if (presetDays != null) "近 $presetDays 天" else "全部时间"
+  val label: String
+    get() = presetLabel ?: if (presetDays != null) "近 $presetDays 天" else "全部时间"
 
   companion object {
     val All = UsageRange()
@@ -49,6 +58,46 @@ data class UsageRange(
         fromMs = UsageDays.localDayStart(startDay, zone),
         presetDays = days
       )
+    }
+
+    /** 今天(本地零点到当天最后一毫秒)。 */
+    fun today(now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault()): UsageRange {
+      val day = UsageDays.today(now, zone)
+      return UsageRange(
+        fromMs = UsageDays.localDayStart(day, zone),
+        toMs = UsageDays.localDayStart(day + 1, zone) - 1,
+        presetLabel = "今日"
+      )
+    }
+
+    /** 本周(自然周,周一起算,与图表的周分桶口径一致)。 */
+    fun thisWeek(now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault()): UsageRange {
+      val start = UsageBuckets.weekStart(UsageDays.today(now, zone))
+      return UsageRange(
+        fromMs = UsageDays.localDayStart(start, zone),
+        toMs = UsageDays.localDayStart(start + 7, zone) - 1,
+        presetLabel = "本周"
+      )
+    }
+
+    /**
+     * 本月(自然月)。
+     *
+     * 月长不固定,这里走 [Calendar]:先钉到本月一日零点,再加一个月减一毫秒。
+     * 不用固定天数近似 —— 2 月与 3 月的「本月」不能是同一个长度。
+     */
+    fun thisMonth(now: Long = System.currentTimeMillis(), zone: TimeZone = TimeZone.getDefault()): UsageRange {
+      val start = Calendar.getInstance(zone).apply {
+        timeInMillis = now
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+      val from = start.timeInMillis
+      start.add(Calendar.MONTH, 1)
+      return UsageRange(fromMs = from, toMs = start.timeInMillis - 1, presetLabel = "本月")
     }
   }
 }

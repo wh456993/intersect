@@ -114,9 +114,25 @@ class MemoryRepositoryTest {
   }
 
   @Test
-  fun 没有行时回流更新不写空数据() = runBlocking {
-    repository.applyMetaUpdate(friendId, RollingMetaUpdate(favorability = 72))
-    assertNull(repository.rollingMeta(friendId))
+  fun 没有行时回流更新会先建一行再写入() = runBlocking {
+    // P1 —— 以前「没有行就不写」会把模型写回的滚动状态静默丢掉;
+    // 现在先按播种值建一行,再把这次更新合并进去。
+    repository.applyMetaUpdate(friendId, RollingMetaUpdate(favorability = 72, health = 60))
+    val row = repository.rollingMeta(friendId)
+    assertNotNull(row)
+    assertEquals(72, row!!.favorability)
+    assertEquals(60, row.health)
+    // 没给的项回落到默认值(好感 50 / 生命 80 / 饥饿 80),不是 0
+    assertEquals(MetaInfo.HUNGER_DEFAULT, row.hunger)
+  }
+
+  @Test
+  fun 没有行时前置结算写回也会建一行并保留缓冲词表() = runBlocking {
+    repository.applyTurnMeta(friendId, favorability = 88, buffs = setOf("失血", "不在词表里"))
+    val row = repository.rollingMeta(friendId)
+    assertNotNull(row)
+    assertEquals(88, row!!.favorability)
+    assertEquals(listOf("失血"), RollingMetaCodec.toMetaInfo(row).buffs)
   }
 
   @Test

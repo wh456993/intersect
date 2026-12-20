@@ -1,0 +1,63 @@
+以下为压缩版，可直接替换原文。首段给核心目标与边界，尾段给执行顺序、完成标准和 MICP 要求；中段只保留核查线索。
+
+---
+
+Intersect 用量统计与 UI：下一窗口工作要求（压缩版）
+
+首段（核心）
+
+状态：这是交接文档，不代表功能完成或验收通过。上一交接窗口只写了文档，未修改业务代码、用户数据或数据库，未运行测试、验证实际用量、安装或启动应用。旧文档 docs/HANDOFF_USAGE_UI.md 仅作历史记录；编译失败、备份判空、导出容错等旧描述已过时，冲突时以当前代码和本文为准。
+
+下一窗口核心目标：保留用户全部未提交工作，完成备份逻辑遗留审查与隔离测试，修复图表精度问题，按离线流程编译、单测并构建 APK；未执行的测试和未验收的 UI 必须如实报告；完成并验证 Claude 的工作指令后，才按 MICP 发送文字结论。
+
+不可违反的边界：
+
+· 项目根目录 /storage/emulated/0/AndroidIDEProjects/intersect，Android/Kotlin/Compose，:app；debug 包 com.reimei.intersect.beta，release 包 com.reimei.intersect，数据独立。路径复制异常时先核对不可见字符。
+· main 有大量未提交/未跟踪工作；本次只读快照为 29 项修改、1 项删除、97 项未跟踪，数字只是快照。不要清理、重置、覆盖或误删。
+· 不改数据库 schema 或迁移；确需修改先邮件询问用户。不替换打开中的数据库文件或 WAL，不对真实用户库做破坏性测试。
+· 不虚构用量、金额或 Token；未知 Token 不是实测零；金额按原币种展示，不换汇、不跨币种相加；无请求时仍显示真实空状态 UI。
+· UI 以 /storage/emulated/0/开发备份/UI 风格/INTERSECT_USAGE_MOBILE_UI_V2.svg 为主要参考；沿用现有逻辑、交互、主题，不加依赖；i18n 用中文原文作 key。禁止通过邮件发送 SVG。
+· 不启动应用到物理屏，不使用虚拟屏或无障碍；视觉验收由用户完成。不得凭历史结果宣称当前功能验证通过。
+· 未完成 Claude 指令并验证前，不得发送完成回复。
+
+当前事实（压缩核查线索）
+
+构建
+
+· 仅取回旧后台任务 bg_mxbbnx7n_1：:app:compileDebugKotlin BUILD SUCCESSFUL，1m41s，退出码 0；只覆盖当时源码快照，不能代替最终单测、APK 构建或设备测试。此次未启动新构建。
+· IntrinsicSize、fillMaxHeight 缺失报错已过时；当前源码有 import 且编译成功。此前单测/APK 成功不保证覆盖最新修改；UsageCenterBackupTest、ChatStreamTest 等设备测试未确认执行，UI 未最终验收。
+· 后续用 sh gradlew --offline；每批先 :app:compileDebugKotlin，全部完成后顺序执行 :app:testDebugUnitTest 与 :app:assembleDebug；低内存不要并行 Gradle。日志放 /data/user/0/com.tom.rv2ide/files/home/，不要重定向到 /tmp。
+· 配置 ANDROID_HOME/ANDROID_SDK_ROOT 为 /data/data/com.tom.rv2ide/files/home/android-sdk，GRADLE_USER_HOME 为 /data/data/com.tom.rv2ide/files/home/.gradle；Termux 还需 PREFIX/PATH；先建 /data/data/com.tom.rv2ide/files/usr/tmp，不要用 -Djava.io.tmpdir 绕过。ARM64 aapt2 为 /data/user/0/com.tom.rv2ide/files/home/.androidide/aapt2，gradle.properties 已有 override；历史有 Room SQLite JNI 重复加载警告。旧 sqlite 原生库命令不要盲信，先核对当前环境。
+
+用量统计
+
+· UsageAnalytics.kt 已修复总计 mergeKey 空分组键被误过滤导致总计为零；模型日聚合失败应传播异常。其他聚合仍需核查是否吞异常伪装为空/部分结果。
+· 主聊天及前置模型、记忆、诊断、开发者控制台已接入统计：成功有 usage 才写真实计费；成功无 usage、失败无 usage、取消无 usage 分别记未计量原因；失败/取消已有真实 usage 按错误状态保留；统计写入失败不得影响请求。
+· 流式降级重试按物理 HTTP 请求分别计数；请求开始边界在本地配置和取消检查之后、访问 outputStream 之前，不代表字节已送达；发起瞬间持久记录和崩溃恢复未实现，不能宣称已覆盖。
+· ChatService.askOnce 未接统计回调，暂未发现生产调用方；独立 GET /models 是否计入需确认口径。网络成功/失败/取消/重试/写入去重等端到端行为仍需隔离验证。
+· 重算与查询已做部分异常传播及审计失败区分；跨 SharedPreferences/SQLite 无联合事务，历史迁移可能有币种来源不明风险，不猜测修复；明细页单条重算不在本轮。
+
+总览与图表
+
+· 总览当前按费用、Token/请求、按模型 Token 趋势、构成、排行、低权重活动排列；多币种分别显示，空/未计量不得冒充实测零。UsageLineChart.kt 已有零值安全缩放、线型区分、点位标签和最新回调；UsagePieChart.kt 有零值扇区处理。
+· 需检查 UsageFmt.axis(max)：中线整数除法在奇数最大值时有精度问题；选中值应来自原始 Long，不是浮点坐标。复核环图分母、零值扇区、缓存数异常、日期时区、轴标签。
+· docs/ui-acceptance/USAGE_PHASE4_UI_PLAN.md 部分书面规格与当前费用优先、模型多折线实现不一致；用户明确要求按模型展示可区分折线，不要用旧规格反向覆盖用户要求。总览卡片仍在 LazyColumn 单一 item，时间筛选仍在顶部，悬浮筛选和视觉细节待核对。真实视觉未验收，不发送 SVG。
+
+软件全备份中的用量
+
+· UsageCenterBackup.kt 对调用流水、前台采样心跳、未计量事件做数据库逻辑快照与事务恢复，不替换数据库文件/WAL；保留列与类型；版本/字段/数据错误应使恢复回滚；旧备份缺用量段时保留本机数据。
+· 当前判据：本机调用流水或未计量事件任一非空时跳过整段用量；仅心跳非空时保留本机心跳、恢复真实用量。BackupPage.kt 文案已按此调整；旧“三表任一非空均跳过”是旧描述，不要直接恢复。
+· BackupService.kt 快照失败时降级导出其他内容并携带 usageMissing；BackupPage.kt 已有导出提示，仍需核实提示、翻译和实际导出链路。
+· contentRowCount 排除心跳，但备份预览与恢复条数口径需核对；整份快照和整包 JSON 仍驻留内存，大库内存安全未验证。
+· androidTest/.../UsageCenterBackupTest.kt 仍按旧策略，需改为分别覆盖“真实用量阻挡”和“仅心跳非空保留心跳”；补坏编码、事务回滚、隔离库服务层往返；先核对现有 bind 严格校验再定缺口。不得对真实用户库做破坏性测试；UsageAnalyticsTotalsTest 使用进程级单例替换，有并发污染风险。
+· 备份确认、动态结果、警告及组合摘要的英文翻译与测试需补齐/核实；旧备份兼容和覆盖模式不清除本机用量需清楚告知。
+
+尾段（执行顺序、完成标准与 MICP）
+
+1. 先读代码和 Git 状态，核对上述静态结论，保留所有用户工作；不要清理、重置或覆盖。
+2. 先完成备份审查遗留与隔离测试：按当前判据改测试，覆盖真实用量阻挡、仅心跳非空保留心跳、坏编码、事务回滚、隔离库服务层往返；不碰真实用户库。
+3. 再修图表精度：UsageFmt.axis(max) 奇数最大值中线精度、选中值取原始 Long；复核环图分母/零值/缓存/时区/轴标签。不做 schema 变更和真实数据操作。
+4. 分批离线编译：每批先 :app:compileDebugKotlin；全部修改完成后顺序跑 :app:testDebugUnitTest 和 :app:assembleDebug。仪器测试仅在安全隔离条件明确时运行；未执行必须明确报告“未验证”。
+5. 完成并验证 Claude 工作指令后，才按 MICP 发文字结论给 Claude，不附 SVG。ACS 用 Gmail wanluoming@gmail.com 发往 luomingwan1990@outlook.com，消息需唯一 Message-ID 和协议字段；核验实际邮件，不能仅凭发送接口成功宣称已投递。此前 MICP-20261206-ACS-UI-REVIEW-A914B7 已核对 Gmail 发件记录，但未核验 Outlook 实际收到；完成回复尚未发送。
+
+结束状态声明：上一交接窗口没有运行测试、验证实际用量、安装或启动应用，也没有修改业务代码或用户数据库。下一窗口不得把历史结果当作当前验收结论。

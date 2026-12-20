@@ -26,13 +26,14 @@ class HybridSearchEngine(
   /** 三路各自的候选上限:RRF 只看名次(rank),每路截断到前 N 不损失头部排序质量。 */
   private val perPathTopK = 30
 
-  /** 三路各自排名的内部载体;融合后转成对外的 [SearchResult]。 */
+  /** 三路各自的排名内部载体;融合后转成对外的 [SearchResult]。 */
   private data class RankedHit(
     val id: String,
     val content: String,
     val sourceType: String,
     val spans: List<MatchSpan>?, // 向量命中为 null(语义相似无字符级对应)
     val rank: Int, // 该路内的名次,从 1 起
+    val metadata: Map<String, String> = emptyMap(),
   )
 
   /** 候选行 + 解析好的元数据:JSON 每行只解析一次,三路共享。 */
@@ -40,7 +41,17 @@ class HybridSearchEngine(
     val row: VectorEntity,
     val tags: JSONObject,
     val sourceType: String,
-  )
+  ) {
+    /** tags 摊平成字符串表(动态记忆召回读 tier / from / to / hash)。 */
+    val metadata: Map<String, String>
+      get() = buildMap {
+        val it = tags.keys()
+        while (it.hasNext()) {
+          val key = it.next()
+          put(key, tags.optString(key))
+        }
+      }
+  }
 
   override suspend fun search(
     query: String,
@@ -82,7 +93,7 @@ class HybridSearchEngine(
       .sortedWith(compareByDescending<Triple<Candidate, List<MatchSpan>, Int>> { it.third }.thenBy { it.first.row.id })
       .take(perPathTopK)
       .mapIndexed { i, (c, spans, _) ->
-        RankedHit(c.row.id, c.row.content, c.sourceType, spans, rank = i + 1)
+        RankedHit(c.row.id, c.row.content, c.sourceType, spans, rank = i + 1, metadata = c.metadata)
       }
 
   /** 模糊路:SublimeFuzzy 打分判定命中,名次按分数降序;高亮位置另取(fuzzySpans)。 */
@@ -98,6 +109,7 @@ class HybridSearchEngine(
           c.row.id, c.row.content, c.sourceType,
           LiteralMatchers.fuzzySpans(q, c.row.content) ?: emptyList(),
           rank = i + 1,
+          metadata = c.metadata,
         )
       }
 
@@ -125,7 +137,7 @@ class HybridSearchEngine(
       .take(perPathTopK)
     // 向量命中无字符级对应,spans 恒为 null
     return scored.mapIndexed { i, (c, _) ->
-      RankedHit(c.row.id, c.row.content, c.sourceType, spans = null, rank = i + 1)
+      RankedHit(c.row.id, c.row.content, c.sourceType, spans = null, rank = i + 1, metadata = c.metadata)
     }
   }
 
@@ -163,6 +175,7 @@ class HybridSearchEngine(
           sourceType = hit.sourceType,
           rrfScore = score,
           matchSpans = hit.spans,
+          metadata = hit.metadata,
         )
       }
   }

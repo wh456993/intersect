@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -39,10 +40,14 @@ import com.reimei.intersect.data.ApiModels
 import com.reimei.intersect.data.ApiProbe
 import com.reimei.intersect.data.ApiTestResult
 import com.reimei.intersect.data.ModelNames
+import com.reimei.intersect.data.UsageLog
+import com.reimei.intersect.data.UsagePlan
 import com.reimei.intersect.ui.theme.AppTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 「API KEY 管理」页。
@@ -175,6 +180,9 @@ fun ApiKeyEditPage(
   var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
   var fetchError by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
+  // 诊断请求也要落一条消耗流水,所以这里要一个 Context:只取 application,
+  // 任务比页面活得久时不会把 Activity 一起引用住。
+  val appContext = LocalContext.current.applicationContext
   var testJob by remember { mutableStateOf<Job?>(null) }
   var fetchJob by remember { mutableStateOf<Job?>(null) }
   // 每次测试 / 拉取的序号:只用来避免「取消后又立刻发起 / 表单又改了」时,
@@ -278,7 +286,14 @@ fun ApiKeyEditPage(
     testSeq = token
     testJob = scope.launch {
       try {
-        val result = ApiProbe.test(targetKey, targetModel, targetUrl)
+        val result = ApiProbe.test(targetKey, targetModel, targetUrl) { response, cancelled, elapsed ->
+          val call = UsagePlan.diagnostic(original?.id, targetModel, targetUrl,
+            com.reimei.intersect.data.DevApiClient.usageOf(response), elapsed)
+          if (response != null && response.statusCode in 200..299 && !cancelled) UsageLog.record(appContext, call)
+          else if (call.usage != null) UsageLog.record(appContext, call.copy(status = com.reimei.intersect.data.UsageStatus.ERROR))
+          else com.reimei.intersect.data.UsageUnmetered.record(appContext, call.copy(status = com.reimei.intersect.data.UsageStatus.ERROR),
+            if (cancelled) com.reimei.intersect.data.pricing.MeteringStatus.CANCELLED else com.reimei.intersect.data.pricing.MeteringStatus.REQUEST_FAILED)
+        }
         if (testSeq == token) testResult = result
       } finally {
         // 取消(关页面 / 再点一次)也要把状态复位,否则再次打开会卡在「正在测试」

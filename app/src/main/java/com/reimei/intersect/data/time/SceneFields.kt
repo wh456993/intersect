@@ -173,8 +173,8 @@ object SceneCalendar {
     val yearStart = dateToken.indexOfFirst { it.isDigit() || it == '+' || it == '-' }
     if (yearStart < 0) return null
     val eraName = dateToken.substring(0, yearStart).trim()
-    if (eraName.length > SceneConfig.ERA_NAME_MAX_CHARS) return null
-    if (eraName.any { it.isDigit() }) return null
+    // 纪年名:读一侧用宽松规则(祖父条款),不含数字 / 上限见 [validEraNameLegacy]
+    if (!validEraNameLegacy(eraName)) return null
 
     var rest = dateToken.substring(yearStart)
     var plusSign = false
@@ -210,6 +210,42 @@ object SceneCalendar {
     if (hour !in 0..23) return null
     return SceneTime(days, hour * 60 + minute, eraName, plusSign)
   }
+
+  /**
+   * 新输入的纪年名是否合规(附录 A):最多 [SceneConfig.ERA_NAME_MAX_CHARS] 个字、不含数字、
+   * 不含前后关系词([SceneConfig.ERA_FORBIDDEN_WORDS])。空串 = 公元,也算合规。
+   *
+   * 只管**新输入**(时间管理器 / 导演面板);已有角色的旧名字走 [validEraNameLegacy]。
+   */
+  fun validEraName(name: String): Boolean {
+    val era = name.trim()
+    if (era.length > SceneConfig.ERA_NAME_MAX_CHARS) return false
+    if (era.any { it.isDigit() }) return false
+    if (SceneConfig.ERA_FORBIDDEN_WORDS.any { era.contains(it) }) return false
+    return true
+  }
+
+  /**
+   * 解析用的宽松规则(**祖父条款**):延续收紧前的旧口径 —— 最多
+   * [SceneConfig.ERA_NAME_LEGACY_MAX_CHARS] 个字、不含数字,不再禁前后关系词。
+   *
+   * 为什么读要比写宽:老角色的纪年名早就存在库里(可能 11~12 字、或带「公元前」),
+   * 按新规则卡死会让它们的时间文本读不回来、直接掉回出厂基准 —— 那是丢数据,
+   * 不只是「不让改」。所以老名字在使用上完全放行,只是不能再新起这类名字。
+   */
+  fun validEraNameLegacy(name: String): Boolean {
+    val era = name.trim()
+    if (era.length > SceneConfig.ERA_NAME_LEGACY_MAX_CHARS) return false
+    if (era.any { it.isDigit() }) return false
+    return true
+  }
+
+  /** 日期锚点 → 公历(年, 月, 日)。 */
+  fun civilOfAnchor(dateAnchor: Int): Triple<Int, Int, Int> = civilOf(EPOCH_DAYS + dateAnchor)
+
+  /** 公历 → 日期锚点(纪元当天为 0)。 */
+  fun anchorOf(year: Int, month: Int, day: Int): Int =
+    daysFromCivil(year, month, day) - EPOCH_DAYS
 
   /** 公历 → 1970-01-01 起算的天序号。 */
   fun daysFromCivil(year: Int, month: Int, day: Int): Int {

@@ -2,6 +2,11 @@ package com.reimei.intersect.data
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -18,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** 平台 org.json 和真实客户端解析;自定义 URL 协议只替代网络边界。 */
 @RunWith(AndroidJUnit4::class)
 class ChatStreamTest {
-  private class Connection(url: URL, val body: String, val status: Int) : HttpURLConnection(url) {
+  private open class Connection(url: URL, val body: String, val status: Int) : HttpURLConnection(url) {
     val sent = ByteArrayOutputStream()
     override fun connect() {}
     override fun disconnect() {}
@@ -56,6 +61,98 @@ class ChatStreamTest {
       }
       assertEquals("{}", connection.sent.toString("UTF-8"))
       result to deltas
+    } finally {
+      connections.remove(id)
+    }
+  }
+
+  @Test fun 非流式成功与服务端失败均只发布一次对应终态() = runBlocking {
+    check(installed)
+    val cases = listOf(
+      200 to "{\"choices\":[{\"message\":{\"content\":\"你好\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}",
+      401 to "{\"error\":{\"message\":\"denied\"}}",
+      200 to "not-json",
+      200 to "{\"choices\":[]}",
+    )
+    for ((status, body) in cases) {
+      val id = "case${next.incrementAndGet()}"
+      val url = URL(null, "chatstreamtest://$id/", handler)
+      val connection = Connection(url, body, status)
+      connections[id] = connection
+      val events = mutableListOf<String>()
+      val results = mutableListOf<DevApiResult>()
+      try {
+        val result = DevApiClient.chat("key", "{}", url.toString(),
+          onRequestStarted = { events.add("started") },
+          onRequestCancelled = { events.add("cancelled") },
+          onRequestResult = { events.add("result"); results.add(it) })
+        assertEquals(listOf("started", "result"), events)
+        assertEquals(listOf(result), results)
+        assertEquals("{}", connection.sent.toString("UTF-8"))
+        assertEquals(status, result.statusCode)
+        assertEquals(body, result.raw)
+        if (status == 200 && body.contains("你好")) {
+          assertEquals("你好", (result as DevApiResult.Ok).text)
+          assertEquals(ApiUsage(10, 2, 0, 12), result.usage)
+        } else {
+          assertTrue(result is DevApiResult.Fail)
+        }
+      } finally {
+        connections.remove(id)
+      }
+    }
+  }
+
+  @Test fun 非流式发送后网络异常发布失败终态() = runBlocking {
+    check(installed)
+    val id = "case${next.incrementAndGet()}"
+    val url = URL(null, "chatstreamtest://$id/", handler)
+    connections[id] = object : Connection(url, "", 200) {
+      override fun getResponseCode(): Int = throw java.io.IOException("offline")
+    }
+    val events = mutableListOf<String>()
+    val results = mutableListOf<DevApiResult>()
+    try {
+      val result = DevApiClient.chat("key", "{}", url.toString(),
+        onRequestStarted = { events.add("started") },
+        onRequestCancelled = { events.add("cancelled") },
+        onRequestResult = { events.add("result"); results.add(it) })
+      assertEquals(DevApiResult.Fail("offline", 0, ""), result)
+      assertEquals(listOf("started", "result"), events)
+      assertEquals(listOf(result), results)
+    } finally {
+      connections.remove(id)
+    }
+  }
+
+  @Test fun 非流式阻塞读取取消会中断并且仅记录一次() = runBlocking {
+    check(installed)
+    val id = "case${next.incrementAndGet()}"
+    val url = URL(null, "chatstreamtest://$id/", handler)
+    val reading = CountDownLatch(1)
+    val disconnected = CountDownLatch(1)
+    val cancelled = AtomicInteger()
+    val started = AtomicInteger()
+    val results = AtomicInteger()
+    connections[id] = object : Connection(url, "", 200) {
+      override fun getResponseCode(): Int {
+        reading.countDown()
+        check(disconnected.await(5, TimeUnit.SECONDS))
+        throw java.io.IOException("disconnected")
+      }
+      override fun disconnect() { disconnected.countDown() }
+    }
+    try {
+      val job = launch {
+        DevApiClient.chat("key", "{}", url.toString(), onRequestStarted = { started.incrementAndGet() }, onRequestCancelled = { cancelled.incrementAndGet() }, onRequestResult = { results.incrementAndGet() })
+      }
+      assertTrue(withContext(Dispatchers.IO) { reading.await(5, TimeUnit.SECONDS) })
+      job.cancel()
+      job.join()
+      assertTrue(job.isCancelled)
+      assertEquals(1, started.get())
+      assertEquals(1, cancelled.get())
+      assertEquals(0, results.get())
     } finally {
       connections.remove(id)
     }

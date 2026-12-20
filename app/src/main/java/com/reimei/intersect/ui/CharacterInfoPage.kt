@@ -21,11 +21,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +41,10 @@ import com.reimei.intersect.data.TimeManager
 import com.reimei.intersect.data.User
 import com.reimei.intersect.data.Worldview
 import com.reimei.intersect.data.time.BaseTime
+import com.reimei.intersect.data.time.BaseTimeForm
+import com.reimei.intersect.data.time.BaseTimeInput
+import com.reimei.intersect.data.time.BaseTimeMode
+import com.reimei.intersect.data.time.SceneConfig
 import com.reimei.intersect.ui.theme.AppTheme
 import kotlinx.coroutines.delay
 
@@ -354,15 +364,24 @@ internal const val BASE_TIME_NOTE = "基准时间(程序设定的)"
 /** 有具体基准时刻时的前缀(`基准时间 · 2026.1.1 8:00`)。 */
 internal const val BASE_TIME_LABEL = "基准时间"
 
-/** 基准时间的输入上限:带纪年的写法也就二十来个字符,留足余量。 */
-private const val BASE_TIME_MAX = 40
+/** 现实模式(公元纪年)的说明。 */
+internal const val BASE_TIME_REAL_HINT = "现实:公元纪年,按 公元 年 / 月 / 日 / 时 / 分 填写"
 
-/** 基准时间写得看不懂时的那句话(与导演面板同一条纪律:看不懂就拦住,什么都不写)。 */
-internal const val BASE_TIME_UNREADABLE = "看不懂这个时间:年份可带正负号,纪年名不能含数字"
+/** 架空模式(自定义纪年)的说明。 */
+internal const val BASE_TIME_FICTION_HINT = "架空:填纪年名与 年 / 月 / 日 / 时 / 分"
+
+/** 纪年名的规则提示(附录 A:最多 10 字、不含数字、不含前后关系词)。 */
+internal const val BASE_TIME_ERA_HINT = "自由文本,最多 10 个字;不含数字,不含「公元前」「公元后」"
+
+/** 现实模式的年份提示:负数 = 公元前。 */
+internal const val BASE_TIME_YEAR_REAL_HINT = "负数 = 公元前,如 -200;正数可写 +500 或 500"
+
+/** 架空模式的年份提示:负数 = 该纪年之前的年份。 */
+internal const val BASE_TIME_YEAR_FICTION_HINT = "负数 = 该纪年之前,如 -200;正数可写 +500 或 500"
 
 /** 基准时间页底部的说明:它只定当前时刻,不是一次导演改动,也不删已有记录。 */
 internal const val BASE_TIME_NOTE_HINT =
-  "基准时间是程序设定的开局时刻;改它只改当前的时刻,以前的时间记录不会被动。清空就是回到出厂基准 2026.1.1 8:00。"
+  "基准时间是程序设定的开局时刻;改它只改当前的时刻,以前的时间记录不会被动。现实用公元纪年,架空用自定义纪年;负数年份表示在那之前。"
 
 /** Self-insert 角色的时间管理器:右侧实时显示本地年月日时分,不再是「开发中」。 */
 @Composable
@@ -392,13 +411,18 @@ internal fun CharacterDivider() {
 /**
  * 时间管理器页(角色代入):编辑这个角色的**基准时间**。
  *
- * 和创建角色页原来那个时间管理器是同一件事,只是挪到了角色信息页下面:一个输入框,
- * 写法与导演面板同源([BaseTime.HINT]),解析交给 [BaseTime.parseOrEmpty] —— 看不懂就保留输入、
- * 拦下「完成」,什么都不写(空白等于用出厂基准)。
+ * 附录 A —— 打开先选模式;时间是一整格单行掩码输入(`XXXX/XX/XX/XX:XX/`):
+ * - 现实:公元纪年,年 4 位 + 月 / 日 / 时:分;
+ * - 架空:上面单独一行填纪年名,下面时间行同款。
+ *
+ * 掩码的拼接与游标映射在纯 Kotlin 的 [BaseTimeInput] 里,校验与拼文本仍在 [BaseTimeForm]
+ * 里(单测直接盯住),这一页只负责画:校验不过就显示原因并拦下「完成」;通过则把拼好的文本
+ * (与 [SceneCalendar.label] 同源)交回去。
  *
  * 交回去的是**文本**而不是解析好的状态:已有角色要把时间**合进**当前时钟(保住地点 / 天气 /
  * 待注入的导演补丁),那一层由 ViewModel 用 [BaseTime.mergeInto] 做;刚创建的角色则直接把
- * 它当作账本初始状态。在这一页里先解析一遍只是为了判「能不能点完成」。
+ * 它当作账本初始状态。一进来什么都没改就点「完成」时原样交回进来的文本 ——
+ * 创建角色页那份「空白 = 没改过 = 用出厂基准」的语义不会被这一页改写成显式文本。
  */
 @Composable
 fun BaseTimePage(
@@ -410,10 +434,23 @@ fun BaseTimePage(
 ) {
   BackHandler { onBack() }
 
-  // 用 rememberSaveable:写上几十个字再转个屏不至于白写
-  var text by rememberSaveable(stateKey) { mutableStateOf(initialText) }
-  // 空白 = 出厂基准;非空但解析不出 = null,这时候「完成」不可点
-  val readable = BaseTime.parseOrEmpty(text) != null
+  // 进来的文本 → 表单初值;只认一次(同一角色转屏 / 重组不重算,免得把手填的盖掉)
+  val initial = remember(stateKey) { BaseTimeForm.ofText(initialText) }
+  // 用 rememberSaveable:填到一半转个屏不至于白填
+  var mode by rememberSaveable(stateKey) { mutableStateOf(initial.mode) }
+  var eraName by rememberSaveable(stateKey) { mutableStateOf(initial.eraName) }
+  // 时间那一行是一整格掩码输入(只存数字原串,分隔符由 [BaseTimeInput] 现拼)
+  var raw by rememberSaveable(stateKey) { mutableStateOf(BaseTimeInput.rawOf(initial)) }
+
+  // 掩码串拆回五个字段,校验与拼文本仍走原口径(BaseTimeForm)
+  val form = BaseTimeInput.applyTo(BaseTimeForm(mode = mode, eraName = eraName), raw)
+  // 旧角色原有的纪年名(祖父条款):原样保留时不再按新规则拦(见 [BaseTimeForm.validate])
+  val legacyEraName = initial.effectiveEraName()
+  val reason = form.validate(legacyEraName)
+  val text = if (reason == null) form.toText(legacyEraName) else null
+  // 什么都没改就原样交回进来的文本(空白仍是空白 = 用出厂基准)
+  val unchanged = mode == initial.mode && eraName == initial.eraName &&
+    raw == BaseTimeInput.rawOf(initial)
 
   Column(
     modifier
@@ -424,9 +461,9 @@ fun BaseTimePage(
     EditTopBar(
       title = "时间管理器",
       actionText = "完成",
-      actionEnabled = readable,
+      actionEnabled = text != null,
       onBack = onBack,
-      onAction = { if (readable) onSave(text.trim()) }
+      onAction = { if (text != null) onSave(if (unchanged) initialText.trim() else text) }
     )
 
     Column(
@@ -436,6 +473,28 @@ fun BaseTimePage(
         .imePadding()
         .verticalScroll(rememberScrollState())
     ) {
+      // 先选模式:现实(公元纪年)/ 架空(自定义纪年)
+      Row(
+        Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        BaseTimeMode.entries.forEach { candidate ->
+          BaseTimeModeChip(
+            label = candidate.label,
+            selected = mode == candidate,
+            modifier = Modifier.weight(1f),
+            onClick = { mode = candidate },
+          )
+        }
+      }
+      Text(
+        if (mode == BaseTimeMode.REAL) BASE_TIME_REAL_HINT else BASE_TIME_FICTION_HINT,
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        fontSize = 11.sp,
+        color = AppTheme.colors.textSecondary
+      )
       Column(
         Modifier
           .fillMaxWidth()
@@ -443,23 +502,44 @@ fun BaseTimePage(
           .clip(RoundedCornerShape(12.dp))
           .background(AppTheme.colors.listItem)
       ) {
-        ProfileEditRow(
-          label = "基准时间",
-          value = text,
-          maxLength = BASE_TIME_MAX,
-          onValueChange = { text = it },
-          hint = BaseTime.HINT,
-          hintColor = if (readable) AppTheme.colors.textSecondary else AppTheme.colors.badge
+        if (mode == BaseTimeMode.FICTION) {
+          ProfileEditRow(
+            label = "纪年名",
+            value = eraName,
+            maxLength = SceneConfig.ERA_NAME_MAX_CHARS,
+            onValueChange = { eraName = it },
+            hint = BASE_TIME_ERA_HINT,
+          )
+          CharacterDivider()
+        }
+        // 时间整行就是一格:数字边打边补 `/` 与 `:`,末尾斜杠是固定后缀
+        BaseTimeMaskField(raw = raw, onRawChange = { raw = it })
+        Text(
+          if (mode == BaseTimeMode.REAL) BASE_TIME_YEAR_REAL_HINT else BASE_TIME_YEAR_FICTION_HINT,
+          Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+          fontSize = 11.sp,
+          color = AppTheme.colors.textSecondary
         )
       }
-      // 输入框下的提示只在聚焦时出现,格式错误必须一直看得见,所以单独一行
-      if (!readable) {
+      // 填错时原因一直看得见;填对了就把将要保存下来的文本(与时间注入同一口径)摆出来
+      if (reason != null) {
         Text(
-          BASE_TIME_UNREADABLE,
+          reason,
           Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
           fontSize = 11.sp,
           color = AppTheme.colors.badge
         )
+      } else if (text != null) {
+        Row(
+          Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("将保存为", fontSize = 11.sp, color = AppTheme.colors.textSecondary)
+          Spacer(Modifier.width(8.dp))
+          Text(text, fontSize = 12.sp, color = AppTheme.colors.textPrimary)
+        }
       }
       Text(
         BASE_TIME_NOTE_HINT,
@@ -468,6 +548,107 @@ fun BaseTimePage(
         color = AppTheme.colors.textSecondary
       )
     }
+  }
+}
+
+/**
+ * 基准时间的单行掩码输入(一整格下划线输入框)。
+ *
+ * 用户只敲数字,分隔符由 [BaseTimeVisualTransformation] 自动补齐(掩码 `XXXX/XX/XX/XX:XX/`):
+ * 未填的位是浅灰占位 `X`,已填的内容是正文色;窄屏时整行缩字号,不拆成两行。
+ */
+@Composable
+private fun BaseTimeMaskField(raw: String, onRawChange: (String) -> Unit) {
+  val placeholderColor = AppTheme.colors.more
+  val filledColor = AppTheme.colors.textPrimary
+  val transformation = remember(placeholderColor, filledColor) {
+    BaseTimeVisualTransformation(placeholderColor, filledColor)
+  }
+  BoxWithConstraints(
+    Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 14.dp)
+  ) {
+    // 掩码宽度固定 17 个字符:字号按可用宽度撑满,窄屏整体缩字号、不拆两行
+    val fontSize = (maxWidth.value / BaseTimeInput.DISPLAY_LENGTH * 1.85f)
+      .coerceIn(14f, 30f).sp
+    Column(Modifier.fillMaxWidth()) {
+      BasicTextField(
+        value = raw,
+        onValueChange = { onRawChange(BaseTimeInput.sanitize(it)) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        textStyle = TextStyle(
+          fontSize = fontSize,
+          fontWeight = FontWeight.Bold,
+          color = filledColor,
+        ),
+        visualTransformation = transformation,
+        cursorBrush = SolidColor(AppTheme.colors.iconCurrent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+      )
+      Spacer(Modifier.height(6.dp))
+      // 整行的下划线:一条,不是每个字段各一条
+      Box(
+        Modifier
+          .fillMaxWidth()
+          .height(1.5.dp)
+          .background(AppTheme.colors.chatListDivider)
+      )
+    }
+  }
+}
+
+/**
+ * 把「纯数字原串」画成 `XXXX/XX/XX/XX:XX/` 的掩码串。
+ *
+ * 颜色:整串先按占位色(浅灰)画,已填的字符逐位盖成正文色 —— 占位 `X` 与分隔符保持浅灰。
+ * 游标位置得自己映射(掩码串比原串长,分隔符上也会停到游标),否则输入时光标会往回跳。
+ */
+private class BaseTimeVisualTransformation(
+  private val placeholderColor: Color,
+  private val filledColor: Color,
+) : VisualTransformation {
+  override fun filter(text: AnnotatedString): TransformedText {
+    val raw = text.text
+    val rendered = BaseTimeInput.render(raw)
+    val builder = AnnotatedString.Builder(rendered.text)
+    builder.addStyle(SpanStyle(color = placeholderColor), 0, rendered.text.length)
+    for (offset in rendered.rawOffsets) {
+      builder.addStyle(SpanStyle(color = filledColor), offset, offset + 1)
+    }
+    val mapping = object : OffsetMapping {
+      override fun originalToTransformed(offset: Int): Int =
+        BaseTimeInput.rawToDisplay(raw, offset)
+
+      override fun transformedToOriginal(offset: Int): Int =
+        BaseTimeInput.displayToRaw(raw, offset)
+    }
+    return TransformedText(builder.toAnnotatedString(), mapping)
+  }
+}
+
+/** 时间管理器的模式选项(现实 / 架空):两段并排,选中那段是主色底。 */
+@Composable
+private fun BaseTimeModeChip(
+  label: String,
+  selected: Boolean,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  Box(
+    modifier
+      .clip(RoundedCornerShape(10.dp))
+      .background(if (selected) AppTheme.colors.iconCurrent else AppTheme.colors.listItem)
+      .clickable(onClick = onClick)
+      .padding(vertical = 10.dp),
+    contentAlignment = Alignment.Center
+  ) {
+    Text(
+      label,
+      fontSize = 14.sp,
+      color = if (selected) AppTheme.colors.onFab else AppTheme.colors.textPrimary
+    )
   }
 }
 

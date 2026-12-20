@@ -1,5 +1,8 @@
 package com.reimei.intersect.data
 
+import com.reimei.intersect.data.time.ClockState
+import com.reimei.intersect.data.time.SceneCalendar
+
 /**
  * 场景时间来源:角色代入([RoleplayMode.AVATAR_BASED])下「此刻是剧情里的什么时候」的算法接口。
  *
@@ -32,13 +35,25 @@ fun interface FictionClock {
  */
 object SceneTime {
   /**
-   * 默认的剧情时钟:**未实现**。
+   * P0 —— 默认的剧情时钟:**未实现**。
    *
    * 保持恒 null 是有意的 —— 让「角色代入下时间由算法生成」这件事在数据上表现为
    * 「暂时没有算法」,而不是偷偷塞一个假时间进请求体。
    */
   object DefaultFictionClock : FictionClock {
     override fun timeAt(friendId: String, nowMillis: Long): String? = null
+  }
+
+  /**
+   * P0 —— **账本时钟**:角色代入下时间读剧情时钟([ClockState]),不再回落到手填的 [MetaInfo.time]。
+   *
+   * 输出用与角色信息页「基准时间」、场景面板完全相同的口径([SceneCalendar.label]):
+   * 精确到分钟、带纪年名与年份正负号(如 `第三纪 +302.5.6 8:22`、`2026.1.1 8:00`)。
+   * 账本还没装好(state 为 null)时返回 null,由调用方回落到手填值。
+   */
+  class LedgerFictionClock(private val state: ClockState?) : FictionClock {
+    override fun timeAt(friendId: String, nowMillis: Long): String? =
+      state?.let { SceneCalendar.label(it) }
   }
 
   /**
@@ -68,6 +83,12 @@ object SceneTime {
    * 上层用它把时钟结果与手填字段拼在一起,再调 [MetaInfo.block] —— 这样时间来源变了
    * (手填 → 算法 → 真实时钟)时,只有本函数变,块格式与总结链路都不用动。
    */
-  fun applyTo(meta: MetaInfo, mode: RoleplayMode, nowMillis: Long = System.currentTimeMillis()): MetaInfo =
-    meta.copy(time = of(mode, meta.friendId, fallback = meta.time, nowMillis = nowMillis))
+  fun applyTo(
+    meta: MetaInfo,
+    mode: RoleplayMode,
+    nowMillis: Long = System.currentTimeMillis(),
+    /** 角色代入下的剧情时钟(P0:传 [LedgerFictionClock] 就读剧情时钟账本;缺省仍为未实现)。 */
+    fiction: FictionClock = DefaultFictionClock,
+  ): MetaInfo =
+    meta.copy(time = of(mode, meta.friendId, fallback = meta.time, nowMillis = nowMillis, fiction = fiction))
 }

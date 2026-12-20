@@ -94,6 +94,8 @@ object MicroSummarizer {
     "   它是这批对话结束时的即时状态,不是台词:按剧情把状态变化写进正文(该亲近的写亲近、该受伤的写受伤、该饿的写饿),",
     "   但不要复述字段行,也不要把它算进「对话轮次」。",
     "8. Buff 词条只允许「饥饿 / 失血 / 中毒 / 重病」四个,不要编造新词条。",
+    "9. 正文必须用中文写作,不得出现英文句子、英文思考过程或分析过程。",
+    "【强制要求】[正文] 只能是中文记忆正文,禁止输出任何思考过程、分析过程、英文解释或前缀。一旦包含,视为违规。",
   ).joinToString("\n")
 
   /**
@@ -225,6 +227,8 @@ object MicroSummarizer {
     rounds: List<String>,
     meta: MetaInfo? = null,
     maxTokens: Int = MAX_TOKENS,
+    onRequestResult: (DevApiResult) -> Unit = {},
+    onRequestCancelled: () -> Unit = {},
   ): MicroSummaryResult {
     if (rounds.isEmpty()) return MicroSummaryResult.Fail("还没有可以总结的轮次")
     apiKey ?: return MicroSummaryResult.Fail("还没有注册 API KEY,先去「我 → API KEY 管理」添加一条")
@@ -236,6 +240,8 @@ object MicroSummarizer {
       apiKey = apiKey.key,
       payload = payload(apiKey.model, rounds, meta, maxTokens),
       endpoint = ApiProbe.chatEndpoint(apiKey.url),
+      onRequestResult = onRequestResult,
+      onRequestCancelled = onRequestCancelled,
     )
     return when (result) {
       is DevApiResult.Fail -> MicroSummaryResult.Fail(result.message)

@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -83,6 +84,7 @@ import com.reimei.intersect.data.time.SceneDraft
 import com.reimei.intersect.ui.theme.AppTheme
 import androidx.compose.ui.unit.IntOffset
 import android.widget.Toast
+import kotlinx.coroutines.delay
 
 /**
  * 消息让位动画的规格。
@@ -175,6 +177,26 @@ fun ConversationPage(
   // 输入框的内容由这里持有(而不是 ChatBottomBar 内部 remember):
   // 回滚一条自己发的消息时要把原文放回输入框,这份文本必须能被外部写入。
   var inputDraft by remember(chat) { mutableStateOf("") }
+
+  // P0 —— 输入期间暂停计时:打开输入框并输入(聚焦 + 有草稿)时暂停;
+  // 关闭输入框(失焦)或草稿清空(发出 / 删完)即恢复。
+  var inputFocused by remember(chat) { mutableStateOf(false) }
+  LaunchedEffect(chat.friend.id, inputFocused, inputDraft.isNotEmpty()) {
+    viewModel.setTyping(context, chat, inputFocused && inputDraft.isNotEmpty())
+  }
+  // 离开本页(返回 / 切会话 / 页面销毁)也要把暂停解除,否则下次进来时钟还是停的
+  DisposableEffect(chat.friend.id) {
+    onDispose { viewModel.setTyping(context, chat, false) }
+  }
+  // P0 —— 按现实时间速率计时:页面活跃时每 20 秒结算一次现实时间
+  //(只在角色代入生效;推进 / 暂停判定在 MainViewModel.tickProgramClock)
+  LaunchedEffect(chat.friend.id) {
+    if (chat.friend.roleplayMode != RoleplayMode.AVATAR_BASED) return@LaunchedEffect
+    while (true) {
+      delay(20_000L)
+      viewModel.tickProgramClock(context, chat)
+    }
+  }
 
   // 菜单开着时,返回先收起菜单;ConversationPage 比首页的预测性返回后注册,所以它优先
   BackHandler(enabled = menuMsg != null) { menuMsg = null }
@@ -282,6 +304,7 @@ fun ConversationPage(
           enabled = summaryState !is SummaryState.Loading,
           draft = inputDraft,
           onDraftChange = { inputDraft = it },
+          onFocusChanged = { inputFocused = it },
           sheetOpen = attachPanelOpen,
           onSheetOpenChange = { open ->
             attachPanelOpen = open
@@ -759,7 +782,8 @@ private fun ChatFavorLine(chat: Chat, viewModel: MainViewModel, onOpenScene: (()
   // 好感存在 memory.db(要查一次库)。刷新信号:换角色、来了新消息、导演指令 / 场景面板保存
   val rounds = chat.msgs.size
   val clockNotice = viewModel.clockNotice
-  LaunchedEffect(chat.friend.id, rounds, clockNotice) {
+  val memoryVersion = viewModel.memoryVersion
+  LaunchedEffect(chat.friend.id, rounds, clockNotice, memoryVersion) {
     favorability = viewModel.favorability(context, chat.friend.id)
   }
   Row(
@@ -857,6 +881,8 @@ fun ChatBottomBar(
    */
   draft: String? = null,
   onDraftChange: (String) -> Unit = {},
+  /** 输入框焦点变化(附录 A:打开输入框输入时暂停计时,关闭输入框即恢复)。 */
+  onFocusChanged: (Boolean) -> Unit = {},
   /** 输入与发送是否可用:固化记忆期间整条输入栏禁用(模块 4.3)。 */
   enabled: Boolean = true,
 ) {
@@ -887,6 +913,7 @@ fun ChatBottomBar(
         onSheetOpenChange(!sheetOpen)
       },
       onTextPressed = { if (sheetOpen) onSheetOpenChange(false) },
+      onFocusChanged = onFocusChanged,
     )
     if (sheet != null) {
       // 面板排在输入栏**下面**,并自己让出键盘 / 导航栏的空间:
@@ -953,6 +980,7 @@ private fun ChatInputRow(
   sheetOpen: Boolean,
   onToggleSheet: () -> Unit,
   onTextPressed: () -> Unit,
+  onFocusChanged: (Boolean) -> Unit,
 ) {
   TabBar(followsIme = true, reserveBottomSpace = !sheetOpen) {
     // 点输入框就收起面板(然后键盘自己弹出来):读交互事件而不是给输入框盖一层 clickable,
@@ -976,7 +1004,8 @@ private fun ChatInputRow(
         .heightIn(min = INPUT_MIN_HEIGHT, max = maxInputHeight)
         .clip(MaterialTheme.shapes.small)
         .background(AppTheme.colors.textFieldBackground)
-        .padding(start = 8.dp, top = INPUT_TEXT_PADDING, end = 8.dp, bottom = INPUT_TEXT_PADDING),
+        .padding(start = 8.dp, top = INPUT_TEXT_PADDING, end = 8.dp, bottom = INPUT_TEXT_PADDING)
+        .onFocusChanged { onFocusChanged(it.isFocused) },
       enabled = enabled,
       cursorBrush = SolidColor(AppTheme.colors.textPrimary),
       textStyle = TextStyle(

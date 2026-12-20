@@ -22,6 +22,8 @@ import kotlinx.coroutines.withContext
  * [running] 是 Compose 状态:记忆库页读它来把按钮置灰并显示「总结中」。
  */
 object MemoryJobs {
+  // 与 DevConsolePage 的私有 DEV_CONSOLE_ID 一致;只用这个保留 ID 判定用量归属。
+  private const val DEV_CONSOLE_ID = "dev-console"
   private val running = mutableStateListOf<String>()
 
   /** 总结任务不随任何页面销毁:用一个独立的作用域,主线程上跑(只有网络那一段在 IO)。 */
@@ -85,23 +87,27 @@ object MemoryJobs {
       template = MemoryPromptStore.template(context, friendId),
       // 元信息:这一批对话结束时的状态。AI 据此在记忆正文里写状态变化,并按剧情决定 buff 词条
       meta = effectiveMeta(context, friendId),
+      onCall = { response, cancelled ->
+        runCatching {
+          val key = apiKey ?: return@runCatching
+          val isDevConsole = friendId == DEV_CONSOLE_ID
+          val call = UsageCall(
+            timestamp = System.currentTimeMillis(), keyGroupId = key.id, model = key.model,
+            chatWindowId = if (isDevConsole) UsageSchema.WINDOW_DEVELOPER_CONSOLE else friendId,
+            characterId = if (isDevConsole) null else friendId,
+            characterUid = if (isDevConsole) null else UsageCharacters.uidOf(context, friendId),
+            providerId = UsageProviders.idOf(key.url),
+            modelRole = if (isDevConsole) UsageModelRole.DEV_CONSOLE else UsageModelRole.MEMORY,
+            usage = DevApiClient.usageOf(response), isStream = false,
+            status = if (response is DevApiResult.Ok) UsageStatus.SUCCESS else UsageStatus.ERROR,
+          )
+          if (response is DevApiResult.Ok || call.usage != null) UsageLog.record(context, call)
+          else UsageUnmetered.record(context, call,
+            if (cancelled) com.reimei.intersect.data.pricing.MeteringStatus.CANCELLED
+            else com.reimei.intersect.data.pricing.MeteringStatus.REQUEST_FAILED)
+        }
+      },
     )
-    // 总结也是要花钱的一次请求:和其他调用一样落一条消耗流水。
-    // 放在纪元判断**之前**:无论结果最终是否被采用,这次请求都已经计费了,
-    // 统计里看不到这笔钱比「结果作废」更糟。
-    val ok = result as? MemorySummaryResult.Ok
-    val key = apiKey
-    if (ok != null && key != null) {
-      withContext(Dispatchers.IO) {
-        UsageLog.record(
-          context = context.applicationContext,
-          keyGroupId = key.id,
-          model = key.model,
-          chatWindowId = friendId,
-          usage = ok.usage,
-        )
-      }
-    }
     // 请求期间用户可能清空过记忆、也可能删了消息或回滚过(reconcile 同样刷新纪元):
     // 这之后回来的**成功**结果不能把盘上的状态盖回去。
     // 真失败不在此列 —— 它的原因比「作废」更值得记下来,走下面的分支照常入库。
@@ -144,6 +150,12 @@ object MemoryJobs {
   private fun effectiveMeta(context: Context, friendId: String): MetaInfo {
     val mode = FriendsStore.load(context).firstOrNull { it.id == friendId }?.roleplayMode
       ?: RoleplayMode.AVATAR_BASED
-    return SceneTime.applyTo(MetaInfoStore.load(context, friendId), mode)
+    // P0 —— 角色代入的时间读剧情时钟账本(与发消息那条路同一口径)
+    val clock = com.reimei.intersect.data.time.ClockStore.load(context, friendId).state
+    return SceneTime.applyTo(
+      MetaInfoStore.load(context, friendId),
+      mode,
+      fiction = SceneTime.LedgerFictionClock(clock),
+    )
   }
 }

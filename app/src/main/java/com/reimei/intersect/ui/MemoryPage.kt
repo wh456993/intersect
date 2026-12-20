@@ -20,9 +20,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
@@ -36,12 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,15 +46,8 @@ import com.reimei.intersect.data.memory.MicroSummaryEntity
 import com.reimei.intersect.data.memory.NodeSummaryEntity
 import com.reimei.intersect.i18n.Text
 import com.reimei.intersect.i18n.t
-import com.reimei.intersect.search.EmbeddingEngine
-import com.reimei.intersect.search.HybridSearchEngine
-import com.reimei.intersect.search.SearchChatUseCase
-import com.reimei.intersect.search.UiSearchHit
-import com.reimei.intersect.search.VectorDb
-import com.reimei.intersect.search.toAnnotatedString
 import com.reimei.intersect.ui.theme.AppTheme
 import kotlinx.coroutines.CancellationException
-import java.util.Locale
 
 /** 记忆库的三个页签:一个页签对应一个datasource,页面上不放任何配置项。 */
 private enum class MemoryLayer(val title: String) {
@@ -82,8 +68,8 @@ private enum class MemoryLayer(val title: String) {
  *   自动生成一条微总结,按时间倒序展示(轮次区间 / 评分 / 正文);
  * - **引导线索层** → memory.db 的 `node_summary` 表:每 [MemoryPipeline.MICRO_PER_NODE] 条微总结
  *   压成一条 10~50 词的主线大总结,卡片只给轮次跨度与正文;
- * - **长期记忆层** → `search/` 那套本地混合检索(精确 + 模糊 + 向量 RRF 融合):一个搜索测试框,
- *   手动输关键字看向量选择器能召回什么。
+ * - **长期记忆层** → 暂为占位页(只显示「即将上线」):这一层还没接任何界面,
+ *   检索本身(`search/` 那套混合检索)保留不动,只是这里不再摆测试搜索框。
  *
  * 每个页签都支持下拉刷新:直接重读数据库(总结可能在聊天页后台跑完,不用退出重进)。
  *
@@ -119,18 +105,7 @@ fun MemoryLibraryPage(
   /** 下拉刷新的转圈:数据落位后由 LaunchedEffect 收起。 */
   var refreshing by remember(friendId) { mutableStateOf(false) }
 
-  // —— 长期记忆层:搜索测试框 ——
-  var query by remember(friendId) { mutableStateOf("") }
-  var searchTick by remember(friendId) { mutableStateOf(0) }
-  /** null = 还没搜过;空列表 = 搜过但没有召回。 */
-  var hits by remember(friendId) { mutableStateOf<List<UiSearchHit>?>(null) }
-  var searching by remember(friendId) { mutableStateOf(false) }
-  var searchError by remember(friendId) { mutableStateOf<String?>(null) }
-
   val repository = remember(context) { MemoryRepository.get(context) }
-  val searchUseCase = remember(context) {
-    SearchChatUseCase(HybridSearchEngine(VectorDb.getInstance(context).vectors()))
-  }
 
   LaunchedEffect(friendId, version, reloadTick) {
     micros = loadOrElse({ repository.allMicro(friendId) }, emptyList())
@@ -156,43 +131,10 @@ fun MemoryLibraryPage(
     )
   }
 
-  // 手动搜索(不在输入时触发):每次点「搜索」把 searchTick +1
-  LaunchedEffect(friendId, searchTick) {
-    val q = query.trim()
-    if (q.isEmpty()) {
-      hits = null
-      searching = false
-      refreshing = false
-      return@LaunchedEffect
-    }
-    searching = true
-    searchError = null
-    // 向量路要引擎:init 幂等,失败只会让这次检索退化成纯字面召回(红线,不崩)
-    try {
-      EmbeddingEngine.init(context)
-      hits = searchUseCase(q)
-    } catch (cancelled: CancellationException) {
-      // 又搜了一次:这是旧协程被取消,不是检索失败 —— 不能写错误也不能提前解禁按钮
-      throw cancelled
-    } catch (t: Throwable) {
-      hits = null
-      searchError = t.javaClass.simpleName
-    }
-    searching = false
-    refreshing = false
-  }
-
-  /** 即时记忆层 / 引导线索层的刷新:只重读数据库。 */
+  /** 各层统一的刷新:只重读数据库。 */
   fun refreshData() {
     refreshing = true
     reloadTick++
-  }
-
-  /** 长期记忆层的刷新:顺带重跑一次当前的搜索。 */
-  fun refreshLongTerm() {
-    refreshing = true
-    reloadTick++
-    if (query.isNotBlank()) searchTick++
   }
 
   Column(
@@ -241,15 +183,8 @@ fun MemoryLibraryPage(
 
       MemoryLayer.LongTerm -> LongTermLayer(
         modifier = Modifier.weight(1f),
-        query = query,
-        onQueryChange = { query = it },
-        onSearch = { searchTick++ },
-        searchTick = searchTick,
-        searching = searching,
-        hits = hits,
-        error = searchError,
         refreshing = refreshing,
-        onRefresh = { refreshLongTerm() },
+        onRefresh = { refreshData() },
       )
     }
   }
@@ -408,22 +343,15 @@ private fun ClueLayer(
 }
 
 /**
- * 长期记忆层:一个搜索测试框,背后是 `search/` 那套本地混合检索。
+ * 长期记忆层:占位页。
  *
- * 召回源是 vectors 表(由 SearchIndexer 在充电 + 息屏时回填:聊天消息记作 chat、
- * 即时记忆总结记作 memory),所以这里能搜到的就是向量选择器真正会拿给模型的那批片段。
- * 向量命中没有字符级对应,不会被高亮;字面命中(精确 / 模糊)会标黄。
+ * 这里原先挂着一个检索测试框(手动输关键字看向量选择器能召回什么)。本轮把那个测试入口
+ * 撤掉了 —— 长期记忆层还没真正上线,页面上不该摆一个只有测试员才用的搜索框。
+ * 检索实现(`search/` 的混合检索、vectors 表、后台回填)全部保留,只是不再从这里触发。
  */
 @Composable
 private fun LongTermLayer(
   modifier: Modifier = Modifier,
-  query: String,
-  onQueryChange: (String) -> Unit,
-  onSearch: () -> Unit,
-  searchTick: Int,
-  searching: Boolean,
-  hits: List<UiSearchHit>?,
-  error: String?,
   refreshing: Boolean,
   onRefresh: () -> Unit,
 ) {
@@ -431,141 +359,14 @@ private fun LongTermLayer(
     modifier = modifier,
     refreshing = refreshing,
     onRefresh = onRefresh,
-    resetScrollKey = searchTick,
   ) {
     item {
-      SearchBox(
-        query = query,
-        onQueryChange = onQueryChange,
-        onSearch = onSearch,
-        searching = searching,
-      )
-    }
-    item {
-      LayerCaption(
-        "检索整个本地索引(全部角色 + 控制台的聊天片段与记忆总结);" +
-          "向量路不可用时自动退化成纯字面召回。"
-      )
-    }
-    when {
-      error != null -> item { EmptyHint(title = "检索失败", detail = error) }
-      searching -> item { EmptyHint(title = "检索中...", detail = "分词 → 向量化 → 三路融合,稍等。") }
-      hits == null -> item {
-        EmptyHint(title = "输入关键字试试", detail = "比如某个物品名、地点或一句约定,看本地检索能召回哪些片段。")
-      }
-      hits.isEmpty() -> item {
-        EmptyHint(
-          title = "没有召回任何内容",
-          detail = "索引里的内容要跟关键字对得上;新聊的对话会在下次后台回填后才进索引。"
-        )
-      }
-      else -> {
-        item { LayerCaption("召回 ${hits.size} 条(按 RRF 融合分排序)。") }
-        items(hits, key = { it.id }) { hit ->
-          HitCard(hit = hit)
-          Spacer(Modifier.height(8.dp))
-        }
-      }
-    }
-  }
-}
-
-/** 搜索测试框:输入框 + 「搜索」按钮。只在点按钮时检索,不做逐键触发(每次都可能带一次推理)。 */
-@Composable
-private fun SearchBox(
-  query: String,
-  onQueryChange: (String) -> Unit,
-  onSearch: () -> Unit,
-  searching: Boolean,
-) {
-  Row(
-    Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(12.dp))
-      .background(AppTheme.colors.listItem)
-      .padding(horizontal = 12.dp, vertical = 8.dp),
-    verticalAlignment = Alignment.CenterVertically
-  ) {
-    Box(
-      Modifier
-        .weight(1f)
-        .clip(RoundedCornerShape(8.dp))
-        .background(AppTheme.colors.textFieldBackground)
-        .padding(horizontal = 10.dp, vertical = 8.dp)
-    ) {
-      if (query.isEmpty()) {
-        Text("输入关键字", fontSize = 13.sp, color = AppTheme.colors.more)
-      }
-      BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        textStyle = TextStyle(fontSize = 13.sp, color = AppTheme.colors.textPrimary),
-        cursorBrush = SolidColor(AppTheme.colors.iconCurrent),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSearch() })
-      )
-    }
-    Spacer(Modifier.width(8.dp))
-    Box(
-      Modifier
-        .clip(RoundedCornerShape(10.dp))
-        .background(if (searching) AppTheme.colors.textFieldBackground else AppTheme.colors.iconCurrent)
-        .clickable(enabled = !searching, onClick = onSearch)
-        .padding(horizontal = 16.dp, vertical = 9.dp),
-      contentAlignment = Alignment.Center
-    ) {
-      Text(
-        if (searching) "检索中" else "搜索",
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        color = if (searching) AppTheme.colors.more else AppTheme.colors.listItem
+      EmptyHint(
+        title = "即将上线",
+        detail = "把反复出现的人、地点与约定沉淀成长期设定,不必每次都从总结里推断。"
       )
     }
   }
-}
-
-/** 一条召回结果:来源标签 + 融合分 + 正文(字面命中高亮)。 */
-@Composable
-private fun HitCard(hit: UiSearchHit) {
-  Column(
-    Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(12.dp))
-      .background(AppTheme.colors.listItem)
-      .padding(horizontal = 16.dp, vertical = 12.dp)
-  ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(
-        sourceLabel(hit.sourceType),
-        Modifier.weight(1f),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        color = AppTheme.colors.iconCurrent
-      )
-      Text(
-        "融合分 " + String.format(Locale.US, "%.4f", hit.rrfScore),
-        fontSize = 11.sp,
-        color = AppTheme.colors.textSecondary
-      )
-    }
-    Spacer(Modifier.height(8.dp))
-    Text(
-      hit.toAnnotatedString(SpanStyle(background = AppTheme.colors.iconCurrent.copy(alpha = 0.28f))),
-      fontSize = 13.sp,
-      color = AppTheme.colors.textPrimary,
-      maxLines = 8,
-      overflow = TextOverflow.Ellipsis
-    )
-  }
-}
-
-/** 来源标签:vectors 表里的 source 字段(chat / memory),没登记的按原样显示。 */
-private fun sourceLabel(sourceType: String): String = when (sourceType) {
-  "chat" -> "聊天片段"
-  "memory" -> "记忆总结"
-  else -> sourceType.ifBlank { "未标注来源" }
 }
 
 /**

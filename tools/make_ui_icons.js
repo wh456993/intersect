@@ -188,7 +188,15 @@ const SPECS = {
     { s: head(12, 9.2, 3), w: 1.7 },
     { s: 'M5.6,19.6C6.2,16.4 8.8,14.6 12,14.6C15.2,14.6 17.8,16.4 18.4,19.6', w: 1.7, cap: 'round' },
   ],
-  // ui_avatar_me 不再是矢量图:默认用户头像是 drawable-nodpi 里的位图,由用户给的原图裁出
+  // 默认用户头像:浅灰底 + 白色人形剪影(各软件最常见的默认头像),108 视口
+  // UI 侧按圆形 / 圆角裁切,所以底色必须撑满整个视口
+  'ui_avatar_me': [
+    { f: points([[0, 0], [108, 0], [108, 108], [0, 108]]), color: '#FFD5D8DC' },
+    // 头
+    { f: head(54, 42, 19), color: '#FFFFFFFF' },
+    // 肩膀:圆弧封口后一直落到视口底边,裁圆时刚好顶到边缘
+    { f: 'M20,108C20,84 34,68 54,68C74,68 88,84 88,108Z', color: '#FFFFFFFF' },
+  ],
   'ui_avatar_helper': [
     // 白底:头像按圆角方块裁切,底色要撑满整个视口
     { f: points([[0, 0], [108, 0], [108, 108], [0, 108]]), color: '#FFFFFFFF' },
@@ -285,9 +293,10 @@ const SPECS = {
   ],
 };
 
-const VIEWPORT = (name) => (name === 'ui_launcher_plate' || name === 'ui_avatar_helper' ? 108 : 24);
+const VIEWPORT = (name) =>
+  name === 'ui_launcher_plate' || name === 'ui_avatar_helper' || name === 'ui_avatar_me' ? 108 : 24;
 /** 资源里声明的 dp 尺寸:头像按 48dp 出图(实际由 UI 缩放),其余与视口同尺寸。 */
-const DP_SIZE = (name) => (name === 'ui_avatar_helper' ? 48 : VIEWPORT(name));
+const DP_SIZE = (name) => (name === 'ui_avatar_helper' || name === 'ui_avatar_me' ? 48 : VIEWPORT(name));
 
 function toXml(name, layers) {
   const size = VIEWPORT(name);

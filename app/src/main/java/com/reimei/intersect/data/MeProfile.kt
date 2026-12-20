@@ -41,7 +41,7 @@ object MeProfile {
   private const val KEY_AVATAR_VERSION = "avatar_version"
   private const val KEY_STATUS = "status"
 
-  const val DEFAULT_NAME = "小先"
+  const val DEFAULT_NAME = "用户9527"
   const val DEFAULT_SIGNATURE = "平行宇宙没有交点......"
   const val NAME_MIN = 2
   const val NAME_MAX = 20

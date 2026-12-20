@@ -38,6 +38,10 @@ android {
   namespace 'com.reimei.intersect'
   compileSdk 36
 
+  // 本机 SDK 里装的是镜像版 build-tools 35.0.1(aarch64),AGP 8.13 默认精确要 35.0.0
+  // 且这台设备上用官方 sdkmanager 装不了(tools 是 x86_64),所以显式钉到已装的 35.0.1。
+  buildToolsVersion "35.0.1"
+
   // 正式签名(必须在 buildTypes 之前声明,Groovy 是顺序执行的)
   signingConfigs {
     release {
@@ -144,4 +148,38 @@ dependencies {
   testImplementation 'junit:junit:4.13.2'
   androidTestImplementation 'androidx.test.ext:junit:1.1.5'
   androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
+}
+
+// ---------------------------------------------------------------------------
+// 编译产物投递:assembleDebug / assembleRelease 结束后,把生成的 APK 另存一份到
+// 固定的成品目录(目录不存在会自动创建)。构建中间产物仍在 app/build 下,这里只是
+// 「成品另存一份」,不改变 Gradle 自己的输出位置。
+// ---------------------------------------------------------------------------
+def artifactOutDir = file('/storage/emulated/0/work/Reimei/intersect')
+
+afterEvaluate {
+  ['debug', 'release'].each { variantName ->
+    def assembleTask = tasks.findByName("assemble${variantName.capitalize()}")
+    if (assembleTask == null) return
+    def exportTask = tasks.register("export${variantName.capitalize()}Apk") {
+      group = 'distribution'
+      description = "把 ${variantName} 的 APK 复制到 ${artifactOutDir}"
+      doLast {
+        def apkOutDir = layout.buildDirectory.dir("outputs/apk/${variantName}").get().asFile
+        def apks = apkOutDir.listFiles({ f -> f.name.endsWith('.apk') } as FileFilter) ?: ([] as File[])
+        if (apks.length == 0) {
+          throw new GradleException("没有找到 ${apkOutDir} 下的 APK,无法投递到 ${artifactOutDir}")
+        }
+        if (!artifactOutDir.exists() && !artifactOutDir.mkdirs()) {
+          throw new GradleException("无法创建成品目录 ${artifactOutDir}")
+        }
+        apks.each { apk ->
+          def dest = new File(artifactOutDir, apk.name)
+          dest.bytes = apk.bytes
+          logger.lifecycle("[artifact] ${apk.name} → ${dest}")
+        }
+      }
+    }
+    assembleTask.finalizedBy(exportTask)
+  }
 }

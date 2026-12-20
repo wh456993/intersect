@@ -22,11 +22,21 @@ import org.json.JSONObject
  * - [RollingMetaEntity] 每个角色一行,是请求体状态快照里元信息的来源。
  */
 
-/** 微总结:覆盖 [fromRound]~[toRound] 这一批轮次的压缩正文,[score] 是 AI 给的 0~100 评分。 */
+/**
+ * 微总结:覆盖 [fromRound]~[toRound] 这一批轮次的压缩正文,[score] 是 AI 给的 0~100 评分。
+ *
+ * 后五个列是 P1-2 加的「稳定身份 + 状态字段」,语义见 [MemoryIds] 与 [MemoryState]:
+ * `uid` 唯一(同角色同区间只能有一条)、`st` 是生命周期状态、`src` 是来源类型、
+ * `chg` 是最近一次改动原因、`hash` 是正文指纹。
+ */
 @Entity(
   tableName = "micro_summary",
   // 状态快照每轮都要查「最近 N 条」:没索引就是全表扫描 + 临时排序,行数随轮数线性增长
-  indices = [Index(value = ["friend_id", "to_round"])],
+  indices = [
+    Index(value = ["friend_id", "to_round"]),
+    // 稳定 uid 唯一:修复 / 重建后同一区间必须归到同一行,不能凭空多条
+    Index(value = ["uid"], unique = true),
+  ],
 )
 data class MicroSummaryEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -36,6 +46,11 @@ data class MicroSummaryEntity(
   @ColumnInfo(name = "text") val text: String,
   @ColumnInfo(name = "score") val score: Int,
   @ColumnInfo(name = "created_at") val createdAt: Long,
+  @ColumnInfo(name = "uid") val uid: String = "",
+  @ColumnInfo(name = "st") val st: String = MemoryState.NEW,
+  @ColumnInfo(name = "src") val src: String = MemoryState.SRC_MICRO,
+  @ColumnInfo(name = "chg") val chg: String = MemoryState.CHG_NONE,
+  @ColumnInfo(name = "hash") val hash: String = "",
 ) {
   /** 列表里那一行「第 1-20 轮」。 */
   fun roundLabel(): String = if (fromRound == toRound) "第 $fromRound 轮" else "第 $fromRound-$toRound 轮"
@@ -46,7 +61,10 @@ data class MicroSummaryEntity(
 /** 大总结:3 条微总结压缩出来的 10~50 词主线,覆盖同样的轮次范围。 */
 @Entity(
   tableName = "node_summary",
-  indices = [Index(value = ["friend_id", "to_round"])],
+  indices = [
+    Index(value = ["friend_id", "to_round"]),
+    Index(value = ["uid"], unique = true),
+  ],
 )
 data class NodeSummaryEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -55,12 +73,36 @@ data class NodeSummaryEntity(
   @ColumnInfo(name = "to_round") val toRound: Int,
   @ColumnInfo(name = "text") val text: String,
   @ColumnInfo(name = "created_at") val createdAt: Long,
+  @ColumnInfo(name = "uid") val uid: String = "",
+  @ColumnInfo(name = "st") val st: String = MemoryState.NEW,
+  @ColumnInfo(name = "src") val src: String = MemoryState.SRC_NODE,
+  @ColumnInfo(name = "chg") val chg: String = MemoryState.CHG_NONE,
+  @ColumnInfo(name = "hash") val hash: String = "",
 ) {
   /** 列表里那一行「第 1-60 轮」。 */
   fun roundLabel(): String = if (fromRound == toRound) "第 $fromRound 轮" else "第 $fromRound-$toRound 轮"
 
   fun timeLabel(): String = TimeManager.formatMinute(createdAt)
 }
+
+/**
+ * 记忆权重表(P2):一条记忆在「动态记忆召回」里被命中攒出来的权重与命中次数。
+ *
+ * 主键就是总结行的**稳定 uid**(见 [MemoryIds]),没有外键:总结行会被墓碑化 / 物理删除,
+ * 而权重表是「用得越勤越靠前」的旁路统计,失效的清理由 [MemoryRepository] 在
+ * `trimBeyond` / `clear` 与 [MemoryRepair] 的 `replaceAll` / `restore` 里顺手做掉
+ * ([MemoryDao.pruneWeights])—— 不靠数据库级联。
+ *
+ * 这张表**不进任何用户可见界面**:它只是排序的一个输入信号。
+ */
+@Entity(tableName = "memory_weight", indices = [Index(value = ["friend_id"])])
+data class MemoryWeightEntity(
+  @PrimaryKey @ColumnInfo(name = "uid") val uid: String,
+  @ColumnInfo(name = "friend_id") val friendId: String,
+  @ColumnInfo(name = "hits") val hits: Int,
+  @ColumnInfo(name = "weight") val weight: Double,
+  @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
 
 /**
  * 滚动状态:每个角色一行(主键就是 friend_id),是状态快照里元信息的落盘形态。

@@ -5,10 +5,22 @@ import org.json.JSONObject
 
 /** 一次总结的结果;[actualTokens] 是生成后用 [TokenEstimator] 估出来的长度。 */
 sealed class MemorySummaryResult {
+  /**
+   * [usage] 是第一次总结请求的用量(老调用方仍按这一个字段看)。
+   *
+   * [usages] 是这次总结里**真的发生过**的每一次请求的用量,顺序即请求顺序:
+   * 第一次总结一定在里面(拿得到的话),二次压缩成功了就再多一个。
+   * 一次总结最多两次请求(见 [MemorySummarizer.summarize]),所以最多两个元素 ——
+   * 记账必须按这个列表逐条落,不能只记第一次(那会把二次压缩的钱漏掉),
+   * 也不能合并成一条(那会把两次请求记成一次)。
+   *
+   * 服务商没回 usage 的那次请求不会出现在这里:宁可少一条,也不编 token 数。
+   */
   data class Ok(
     val text: String,
     val actualTokens: Int,
     val usage: ApiUsage?,
+    val usages: List<ApiUsage> = listOfNotNull(usage),
   ) : MemorySummaryResult()
 
   data class Fail(val message: String) : MemorySummaryResult()
@@ -147,6 +159,7 @@ object MemorySummarizer {
     targetTokens: Int,
     template: String = DEFAULT_TEMPLATE,
     meta: MetaInfo? = null,
+    onCall: (DevApiResult?, Boolean) -> Unit = { _, _ -> },
   ): MemorySummaryResult {
     if (rounds.isEmpty()) return MemorySummaryResult.Fail("还没有可以总结的轮次")
     if (apiKey == null) return MemorySummaryResult.Fail("还没有注册 API KEY,先去「我 → API KEY 管理」添加一条")
@@ -157,11 +170,15 @@ object MemorySummarizer {
     val endpoint = ApiProbe.chatEndpoint(apiKey.url)
     val target = targetTokens.coerceIn(ImmediateMemoryState.TARGET_MIN, ImmediateMemoryState.TARGET_MAX)
 
-    val first = DevApiClient.chat(
-      apiKey = apiKey.key,
-      payload = payload(apiKey.model, target, rounds, template, meta),
-      endpoint = endpoint,
-    )
+    suspend fun request(body: String): DevApiResult {
+      return DevApiClient.chat(
+        apiKey = apiKey.key, payload = body, endpoint = endpoint,
+        onRequestCancelled = { runCatching { onCall(null, true) } },
+        onRequestResult = { result -> runCatching { onCall(result, false) } },
+      )
+    }
+
+    val first = request(payload(apiKey.model, target, rounds, template, meta))
     val firstText = when (first) {
       is DevApiResult.Fail -> return MemorySummaryResult.Fail(first.message)
       is DevApiResult.Ok -> clean(first.text)
@@ -170,15 +187,17 @@ object MemorySummarizer {
 
     var body = firstText
     var tokens = TokenEstimator.estimate(body)
+    // 每次实际请求各留一份用量:二次压缩是**另一次**请求,同样花钱,不能只记第一次
+    val usages = mutableListOf<ApiUsage>()
+    (first as? DevApiResult.Ok)?.usage?.let { usages += it }
 
     // 超了长度上限:先请模型自己压一遍,压成功且真的更短才采用
     if (tokens > target) {
-      val second = DevApiClient.chat(
-        apiKey = apiKey.key,
-        payload = compressPayload(apiKey.model, target, body),
-        endpoint = endpoint,
-      )
+      val second = request(compressPayload(apiKey.model, target, body))
+      // 请求发出去就已经计费:用量在「采用与否」的判断之前就收下 ——
+      // 压出来没变短、结果被丢掉,这一次请求的钱也一样花了。
       if (second is DevApiResult.Ok) {
+        second.usage?.let { usages += it }
         val shorter = clean(second.text)
         val shorterTokens = TokenEstimator.estimate(shorter)
         if (shorter.isNotBlank() && shorterTokens in 1 until tokens) {
@@ -192,7 +211,7 @@ object MemorySummarizer {
       body = TokenEstimator.truncate(body, target)
       tokens = TokenEstimator.estimate(body)
     }
-    return MemorySummaryResult.Ok(body, tokens, (first as DevApiResult.Ok).usage)
+    return MemorySummaryResult.Ok(body, tokens, (first as DevApiResult.Ok).usage, usages)
   }
 
   /**
