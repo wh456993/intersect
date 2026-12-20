@@ -170,8 +170,11 @@ afterEvaluate {
         if (apks.length == 0) {
           throw new GradleException("没有找到 ${apkOutDir} 下的 APK,无法投递到 ${artifactOutDir}")
         }
+        // 目录建不出来时(比如在 CI\/别的机器上构建,这台设备路径不存在)只跳过另存,
+        // 不影响 APK 本身产出;这里不能抛异常,否则云端流水线会整个构建失败。
         if (!artifactOutDir.exists() && !artifactOutDir.mkdirs()) {
-          throw new GradleException("无法创建成品目录 ${artifactOutDir}")
+          logger.lifecycle("[artifact] 无法创建成品目录 ${artifactOutDir},跳过另存一份")
+          return
         }
         apks.each { apk ->
           def dest = new File(artifactOutDir, apk.name)
